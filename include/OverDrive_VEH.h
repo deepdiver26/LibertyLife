@@ -1,0 +1,34 @@
+#pragma once
+
+#include <windows.h>
+#include <string>
+
+struct OverDriveTelemetry {
+    std::string safetyState = "SAFE_CLAMPED_ACTIVE";
+    std::string registeredSalt = "NONE_STANDARD";
+    std::string activeBackup = "UNVERIFIED";
+    bool laaEnabled = false;
+    size_t heapAllocatedMB = 0;
+    size_t heapTotalMB = 2048;
+};
+
+class OverDriveVEH {
+public:
+    static void InstallHandler();
+    static void UninstallHandler();
+
+    static void SetTelemetry(const OverDriveTelemetry& telemetry);
+    static const OverDriveTelemetry& GetTelemetry();
+
+    // The actual VEH callback
+    static LONG WINAPI VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo);
+
+    // Manual test trigger to verify log formatting
+    static void WriteForensicCrashLog(PEXCEPTION_POINTERS pExceptionInfo, const std::string& customReason = "");
+
+    static std::string GetModuleFromAddress(void* address, uintptr_t& outBaseOffset);
+
+private:
+    static PVOID s_pVehHandle;
+    static OverDriveTelemetry s_telemetry;
+};

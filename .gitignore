@@ -1,0 +1,24 @@
+# Build artifacts
+build/
+*.exe
+*.asi
+*.dll
+*.lib
+*.exp
+*.pdb
+*.obj
+*.log
+
+# IDE / CMake
+.vs/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+*.vcxproj*
+*.sln
+*.slnx
+
+# Test & runtime outputs
+Test_LibertyLife.ini
+Test_GTA3_Backup/
+GTA3_OverDrive_Backup/

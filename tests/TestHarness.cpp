@@ -1,0 +1,365 @@
+#include <iostream>
+#include <cassert>
+#include <vector>
+#include <string>
+#include <fstream>
+#include <cmath>
+#include <filesystem>
+#include <windows.h>
+
+#include "../include/GhostPedestrian.h"
+#include "../include/Scheduler.h"
+#include "../include/AABBCorridor.h"
+#include "../include/Config.h"
+#include "../include/OverDrive_Clamping.h"
+#include "../include/OverDrive_Backup.h"
+#include "../include/OverDrive_VEH.h"
+
+namespace fs = std::filesystem;
+
+static int g_passedTests = 0;
+static int g_totalTests = 0;
+
+#define TEST_ASSERT(cond, msg) \
+    do { \
+        g_totalTests++; \
+        if (cond) { \
+            g_passedTests++; \
+            std::cout << "  [PASS] " << msg << "\n"; \
+        } else { \
+            std::cerr << "  [FAIL] " << msg << " (Line " << __LINE__ << ")\n"; \
+        } \
+    } while (0)
+
+void Test_GhostPedestrian16_SizeAndPacking() {
+    std::cout << "\n=== [TEST 1] 16-Byte Ghost Pedestrian Pool Specifications ===\n";
+
+    TEST_ASSERT(sizeof(GhostPedestrian16) == 16, "GhostPedestrian16 struct is exactly 16 bytes");
+
+    float testX = 1250.35f;
+    float testY = -850.72f;
+    uint16_t compX = CompressCoord(testX);
+    uint16_t compY = CompressCoord(testY);
+
+    float decompX = DecompressCoord(compX);
+    float decompY = DecompressCoord(compY);
+
+    float errX = std::abs(testX - decompX);
+    float errY = std::abs(testY - decompY);
+
+    TEST_ASSERT(errX < 0.1f, "Coordinate X compression precision < 10cm");
+    TEST_ASSERT(errY < 0.1f, "Coordinate Y compression precision < 10cm");
+
+    GhostPedestrian16 ped{};
+    ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | TRANSIT_SUBWAY;
+    TEST_ASSERT((ped.transitFlags & TRANSIT_ACTIVE) != 0, "Bitfield TRANSIT_ACTIVE verified");
+    TEST_ASSERT((ped.transitFlags & TRANSIT_WALKING) != 0, "Bitfield TRANSIT_WALKING verified");
+    TEST_ASSERT((ped.transitFlags & TRANSIT_SUBWAY) != 0, "Bitfield TRANSIT_SUBWAY verified");
+    TEST_ASSERT((ped.transitFlags & TRANSIT_WAITING_BUS) == 0, "Bitfield unused flag is 0");
+}
+
+void Test_GhostPedestrianPool_CapacityAndMovement() {
+    std::cout << "\n=== [TEST 2] Ghost Pedestrian Pool Capacity & Virtual Transit ===\n";
+
+    SpatialDistrictManager districtMgr;
+    GhostPedestrianPool pool;
+    pool.InitializeDefaultCitizens(districtMgr.GetDefaultWaypoints(), 1024);
+
+    TEST_ASSERT(pool.GetActiveCount() >= 1000, "1000+ active virtual citizens simulated simultaneously");
+    TEST_ASSERT(pool.TotalMemoryBytes() == 1024 * 16, "1024 citizens consume exactly 16,384 bytes (16 KB)");
+
+    GhostPedestrian16* p0 = pool.GetPed(0);
+    float initialX = DecompressCoord(p0->currentX);
+    float initialY = DecompressCoord(p0->currentY);
+
+    pool.UpdateVirtualTransit(10.0f, 500, districtMgr.GetDefaultWaypoints());
+
+    float movedX = DecompressCoord(p0->currentX);
+    float movedY = DecompressCoord(p0->currentY);
+    float deltaDist = std::sqrt((movedX - initialX) * (movedX - initialX) + (movedY - initialY) * (movedY - initialY));
+
+    TEST_ASSERT(deltaDist > 0.0f, "Virtual pedestrian coordinates advanced along waypoint vector");
+
+    std::vector<GhostPedestrian16> toReconstitute;
+    size_t count = pool.CheckReconstitution(initialX, initialY, 100, toReconstitute);
+    TEST_ASSERT(count > 0, "Proximity query successfully marked near-frustum ghost peds for 3D reconstitution");
+}
+
+void Test_TemporalScheduler_Modulo7() {
+    std::cout << "\n=== [TEST 3] Modulo-7 Temporal Routine Scheduler ===\n";
+
+    TemporalScheduler scheduler;
+
+    TEST_ASSERT(scheduler.GetDayOfWeek() == DAY_MONDAY, "Day 0 maps to Monday");
+    TEST_ASSERT(scheduler.GetCurrentPhase() == PHASE_COMMUTE_MORNING, "08:00 AM maps to Morning Commute");
+
+    scheduler.Update(270.0f);
+    TEST_ASSERT(scheduler.GetHour() == 12 && scheduler.GetMinute() == 30, "Clock advanced accurately (1 real sec = 1 game min)");
+    TEST_ASSERT(scheduler.GetCurrentPhase() == PHASE_LUNCHTIME_DRIFT, "12:30 maps to Lunchtime Drift");
+    TEST_ASSERT(scheduler.GetCommercialDensityMultiplier() > 2.0f, "Commercial density spiked during lunch drift");
+
+    scheduler.SyncWithEngine(23, 0, DAY_SATURDAY);
+    TEST_ASSERT(scheduler.IsWeekend() == true, "Saturday identified as Weekend");
+    TEST_ASSERT(scheduler.GetCurrentPhase() == PHASE_WEEKEND_LEISURE, "Weekend Leisure phase active");
+    TEST_ASSERT(scheduler.GetIndustrialDensityMultiplier() <= 0.1f, "Industrial zone workforce empties on weekend");
+    TEST_ASSERT(scheduler.GetLeisureDensityMultiplier() >= 3.0f, "Leisure / Red-light zone density increased up to 300%");
+
+    TEST_ASSERT(scheduler.CheckLotteryTrigger(300000) == false, "Lottery not triggered before 300,000ms");
+    scheduler.Update(301.0f);
+    TEST_ASSERT(scheduler.CheckLotteryTrigger(300000) == true, "Fixed 5-minute lottery interval triggered (300,000ms = 5 in-game hours)");
+}
+
+void Test_AABB_SpatialCorridors() {
+    std::cout << "\n=== [TEST 4] 3D Axis-Aligned Bounding Box (AABB) Corridors ===\n";
+
+    SpatialDistrictManager mgr;
+
+    const AABB3D* pHarbor = mgr.FindDistrictByPoint(1250.0f, -800.0f, 15.0f);
+    TEST_ASSERT(pHarbor != nullptr, "Point found inside spatial partition");
+    TEST_ASSERT(pHarbor && pHarbor->districtId == DISTRICT_PORTLAND_HARBOR, "Identified Portland Harbor district");
+    TEST_ASSERT(pHarbor && pHarbor->type == DISTRICT_TYPE_INDUSTRIAL, "Portland Harbor typed as Industrial");
+
+    const AABB3D* pTorrington = mgr.FindDistrictByPoint(250.0f, -1200.0f, 22.0f);
+    TEST_ASSERT(pTorrington && pTorrington->districtId == DISTRICT_TORRINGTON, "Identified Torrington Commercial district");
+
+    uint8_t dockworker = mgr.SelectPedArchetype(DISTRICT_PORTLAND_HARBOR, PHASE_COMMUTE_MORNING, 100);
+    TEST_ASSERT(dockworker == ARCHETYPE_DOCKWORKER, "Portland morning commute spawns Dockworker archetype");
+
+    uint8_t suit = mgr.SelectPedArchetype(DISTRICT_TORRINGTON, PHASE_WORK_MORNING, 100);
+    TEST_ASSERT(suit == ARCHETYPE_CORPORATE_SUIT, "Torrington work hours spawn Corporate Suit archetype");
+}
+
+void Test_DynamicStreetLoads_100PerAvenue() {
+    std::cout << "\n=== [TEST 5] Dynamic Street Loads & 100 People Per Open Avenue ===\n";
+
+    SpatialDistrictManager mgr;
+
+    // 1. Bedford Point Grand Avenue: Open Avenue Check
+    const StreetCorridor* pBedfordAve = mgr.FindStreetByPoint(100.0f, -350.0f, 20.0f);
+    TEST_ASSERT(pBedfordAve != nullptr, "Found Bedford Point Grand Avenue by spatial query");
+    TEST_ASSERT(pBedfordAve && pBedfordAve->openness == STREET_OPEN_AVENUE, "Bedford Point classified as STREET_OPEN_AVENUE");
+    TEST_ASSERT(pBedfordAve && pBedfordAve->targetLoad == 100, "Open Avenue target load configured to 100 people");
+
+    // Dynamic load during lunch drift in commercial center: exactly 100 people
+    uint32_t bedfordLoad = mgr.CalculateDynamicStreetLoad(pBedfordAve, PHASE_LUNCHTIME_DRIFT, false);
+    TEST_ASSERT(bedfordLoad == 100, "Bedford Point Grand Avenue dynamically loads 100 people per street during rush");
+
+    // 2. Torrington Financial Plaza: Popular Plaza Check
+    const StreetCorridor* pTorringtonPlaza = mgr.FindStreetByPoint(300.0f, -1200.0f, 25.0f);
+    TEST_ASSERT(pTorringtonPlaza != nullptr, "Found Torrington Financial Plaza by spatial query");
+    TEST_ASSERT(pTorringtonPlaza && pTorringtonPlaza->openness == STREET_POPULAR_PLAZA, "Torrington classified as STREET_POPULAR_PLAZA");
+    uint32_t torringtonLoad = mgr.CalculateDynamicStreetLoad(pTorringtonPlaza, PHASE_WORK_MORNING, false);
+    TEST_ASSERT(torringtonLoad == 100, "Torrington Financial Plaza dynamically loads 100 people per street during work hours");
+
+    // 3. Chinatown Market Plaza
+    const StreetCorridor* pChinatown = mgr.FindStreetByPoint(950.0f, -750.0f, 15.0f);
+    TEST_ASSERT(pChinatown != nullptr, "Found Chinatown Market Plaza by spatial query");
+    uint32_t chinatownLoad = mgr.CalculateDynamicStreetLoad(pChinatown, PHASE_LUNCHTIME_DRIFT, false);
+    TEST_ASSERT(chinatownLoad == 100, "Chinatown Market Plaza dynamically loads 100 people per street during market peak");
+
+    // 4. Red Light Promenade
+    const StreetCorridor* pRedLight = mgr.FindStreetByPoint(800.0f, -600.0f, 18.0f);
+    TEST_ASSERT(pRedLight != nullptr, "Found Red Light Promenade by spatial query");
+    uint32_t redLightWeekendLoad = mgr.CalculateDynamicStreetLoad(pRedLight, PHASE_WEEKEND_LEISURE, true);
+    TEST_ASSERT(redLightWeekendLoad == 100, "Red Light Promenade dynamically loads 100 people per street on weekend nights");
+
+    // 5. Back-Alley: Secluded Alley Check
+    const StreetCorridor* pAlley = mgr.FindStreetByPoint(950.0f, -1100.0f, 10.0f);
+    TEST_ASSERT(pAlley != nullptr, "Found Portland Industrial Back-Alley");
+    TEST_ASSERT(pAlley && pAlley->openness == STREET_SECLUDED_ALLEY, "Classified as STREET_SECLUDED_ALLEY");
+    uint32_t alleyLoad = mgr.CalculateDynamicStreetLoad(pAlley, PHASE_COMMUTE_MORNING, false);
+    TEST_ASSERT(alleyLoad == 10, "Secluded back-alley scaled down to 10 people");
+
+    // 6. Test reconstitution clamp to 100 people
+    GhostPedestrianPool bigPool;
+    bigPool.InitializeDefaultCitizens(mgr.GetDefaultWaypoints(), 1024);
+    std::vector<GhostPedestrian16> spawnedPeds;
+    size_t reconstituted = bigPool.CheckReconstitution(100.0f, -350.0f, 100, spawnedPeds);
+    TEST_ASSERT(reconstituted <= 100, "Reconstitution strictly respects dynamic 100-person street quota");
+}
+
+void Test_OverDrive_ClampingAndImmediateDiskRewrite() {
+    std::cout << "\n=== [TEST 6] OverDrive Fail-Safe Clamping & Instant Disk Rewrite ===\n";
+
+    std::wstring testIni = L"Test_LibertyLife.ini";
+
+    LibertyLifeConfig cfg;
+    cfg.cPedTurnLNPCLott = 1;
+    cfg.overDriveSafeMode = true;
+    ConfigManager::SaveConfig(testIni, cfg);
+
+    LibertyLifeConfig verifyRead;
+    ConfigManager::LoadConfig(testIni, verifyRead);
+    TEST_ASSERT(verifyRead.cPedTurnLNPCLott == 1, "Initial test INI contains unsafe 1ms interval");
+
+    bool wasSafe = OverDriveClamping::EnforceSafetyFloor(testIni, verifyRead, /*headlessTestMode=*/true);
+    TEST_ASSERT(wasSafe == false, "Safety floor tripped when interval < 100,000ms");
+    TEST_ASSERT(verifyRead.cPedTurnLNPCLott == 100000, "Memory configuration clamped to 100,000ms safe floor");
+
+    LibertyLifeConfig diskRead;
+    ConfigManager::LoadConfig(testIni, diskRead);
+    TEST_ASSERT(diskRead.cPedTurnLNPCLott == 100000, "On-disk INI file was immediately rewritten to safe 100,000ms floor");
+
+    fs::remove(testIni);
+}
+
+void Test_OverDrive_BackupGatekeeper() {
+    std::cout << "\n=== [TEST 7] Pre-Execution Game Backup Gatekeeper ===\n";
+
+    std::wstring backupDir = L"Test_GTA3_Backup";
+    std::wstring gameDir = L".";
+
+    fs::remove_all(backupDir);
+
+    TEST_ASSERT(OverDriveBackup::VerifyBackupIntegrity(backupDir, gameDir) == false, "Missing backup directory rejected by Gatekeeper");
+
+    fs::create_directories(backupDir);
+    std::ofstream f1(backupDir + L"/gta3.exe");
+    f1 << "GTA3_EXE_TEST_DATA";
+    f1.close();
+
+    std::ofstream f2(backupDir + L"/default.ide");
+    f2 << "DEFAULT_IDE_TEST_DATA";
+    f2.close();
+
+    std::vector<std::wstring> files = { L"gta3.exe", L"default.ide" };
+    bool genSuccess = OverDriveBackup::GenerateManifest(backupDir, files);
+    TEST_ASSERT(genSuccess == true, "Generated backup.manifest with SHA-256 hashes");
+
+    bool valid = OverDriveBackup::VerifyBackupIntegrity(backupDir, gameDir);
+    TEST_ASSERT(valid == true, "Gatekeeper confirmed cryptographic backup integrity");
+
+    std::ofstream corrupt(backupDir + L"/gta3.exe", std::ios::app);
+    corrupt << "CORRUPTED_MODIFIED_BYTES";
+    corrupt.close();
+
+    bool corruptedResult = OverDriveBackup::VerifyBackupIntegrity(backupDir, gameDir);
+    TEST_ASSERT(corruptedResult == false, "Tampered/corrupted backup immediately rejected by Gatekeeper");
+
+    fs::remove_all(backupDir);
+}
+
+void Test_OverDrive_VEH_ForensicLog() {
+    std::cout << "\n=== [TEST 8] Vectored Exception Handling & Forensic Telemetry Logger ===\n";
+
+    fs::remove("OverDrive.log");
+
+    OverDriveTelemetry telemetry;
+    telemetry.safetyState = "WAIVER_SIGNED_UNCAPPED_ACTIVE";
+    telemetry.registeredSalt = "9F2A-B74C-11E0-SESSION";
+    telemetry.activeBackup = "VERIFIED (Location: D:\\Games\\GTAIII_Backup_2026)";
+    telemetry.laaEnabled = true;
+    telemetry.heapAllocatedMB = 1842;
+    telemetry.heapTotalMB = 4096;
+    OverDriveVEH::SetTelemetry(telemetry);
+
+    EXCEPTION_RECORD exRecord{};
+    exRecord.ExceptionCode = 0xC0000005;
+    exRecord.ExceptionAddress = reinterpret_cast<PVOID>(0x004A2F81);
+    exRecord.NumberParameters = 2;
+    exRecord.ExceptionInformation[0] = 0;
+    exRecord.ExceptionInformation[1] = 0;
+
+    CONTEXT ctx{};
+    ctx.Eax = 0x00000180;
+    ctx.Ebx = 0x028AFB10;
+    ctx.Ecx = 0x00000000;
+    ctx.Edx = 0x0055F102;
+    ctx.Esi = 0x008F2214;
+    ctx.Edi = 0x00000002;
+    ctx.Ebp = 0x0019F870;
+    ctx.Esp = 0x0019F860;
+    ctx.Eip = 0x004A2F81;
+
+    EXCEPTION_POINTERS ep{};
+    ep.ExceptionRecord = &exRecord;
+    ep.ContextRecord = &ctx;
+
+    OverDriveVEH::WriteForensicCrashLog(&ep);
+
+    TEST_ASSERT(fs::exists("OverDrive.log"), "OverDrive.log was generated");
+
+    std::ifstream logFile("OverDrive.log");
+    std::string content((std::istreambuf_iterator<char>(logFile)), std::istreambuf_iterator<char>());
+
+    TEST_ASSERT(content.find("OVERDRIVE UNIVERSAL FORENSIC LOG v1.0") != std::string::npos, "Log header verified");
+    TEST_ASSERT(content.find("0xC0000005 (EXCEPTION_ACCESS_VIOLATION_READ)") != std::string::npos, "Exception code verified");
+    TEST_ASSERT(content.find("WAIVER_SIGNED_UNCAPPED_ACTIVE") != std::string::npos, "Safety state telemetry verified");
+    TEST_ASSERT(content.find("9F2A-B74C-11E0-SESSION") != std::string::npos, "Registered waiver salt verified");
+    TEST_ASSERT(content.find("4096 MB Virtual Address Space Enabled") != std::string::npos, "LAA telemetry verified");
+    TEST_ASSERT(content.find("Null Pointer Dereference") != std::string::npos, "Root cause analysis verified");
+}
+
+void Test_PE_LAA_BitFlag() {
+    std::cout << "\n=== [TEST 9] 4GB Large Address Aware (LAA) PE Header Modification ===\n";
+
+    std::wstring dummyExe = L"Test_DummyPE.exe";
+
+    IMAGE_DOS_HEADER dos{};
+    dos.e_magic = IMAGE_DOS_SIGNATURE;
+    dos.e_lfanew = sizeof(IMAGE_DOS_HEADER);
+
+    IMAGE_NT_HEADERS32 nt{};
+    nt.Signature = IMAGE_NT_SIGNATURE;
+    nt.FileHeader.Machine = IMAGE_FILE_MACHINE_I386;
+    nt.FileHeader.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_32BIT_MACHINE;
+
+    std::ofstream out(dummyExe, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(&dos), sizeof(dos));
+    out.write(reinterpret_cast<const char*>(&nt), sizeof(nt));
+    out.close();
+
+    std::ifstream in1(dummyExe, std::ios::binary);
+    IMAGE_DOS_HEADER d1{};
+    IMAGE_NT_HEADERS32 n1{};
+    in1.read(reinterpret_cast<char*>(&d1), sizeof(d1));
+    in1.read(reinterpret_cast<char*>(&n1), sizeof(n1));
+    in1.close();
+    TEST_ASSERT((n1.FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) == 0, "LAA flag is initially 0 (2GB limit)");
+
+    HANDLE hFile = CreateFileW(dummyExe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    SetFilePointer(hFile, dos.e_lfanew, NULL, FILE_BEGIN);
+    IMAGE_NT_HEADERS32 nToPatch{};
+    DWORD dwRead = 0;
+    ReadFile(hFile, &nToPatch, sizeof(nToPatch), &dwRead, NULL);
+    nToPatch.FileHeader.Characteristics |= IMAGE_FILE_LARGE_ADDRESS_AWARE;
+    SetFilePointer(hFile, dos.e_lfanew, NULL, FILE_BEGIN);
+    DWORD dwWritten = 0;
+    WriteFile(hFile, &nToPatch, sizeof(nToPatch), &dwWritten, NULL);
+    CloseHandle(hFile);
+
+    std::ifstream in2(dummyExe, std::ios::binary);
+    IMAGE_DOS_HEADER d2{};
+    IMAGE_NT_HEADERS32 n2{};
+    in2.read(reinterpret_cast<char*>(&d2), sizeof(d2));
+    in2.read(reinterpret_cast<char*>(&n2), sizeof(n2));
+    in2.close();
+
+    TEST_ASSERT((n2.FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) == 0x0020, "IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020) successfully applied to PE Header");
+
+    fs::remove(dummyExe);
+}
+
+int main() {
+    std::cout << "====================================================================\n";
+    std::cout << "  LibertyLife & OverDrive Runtime Subsystem Test Harness\n";
+    std::cout << "  Automated Verification with Dynamic Street Density (100 peds/street)\n";
+    std::cout << "====================================================================\n";
+
+    Test_GhostPedestrian16_SizeAndPacking();
+    Test_GhostPedestrianPool_CapacityAndMovement();
+    Test_TemporalScheduler_Modulo7();
+    Test_AABB_SpatialCorridors();
+    Test_DynamicStreetLoads_100PerAvenue();
+    Test_OverDrive_ClampingAndImmediateDiskRewrite();
+    Test_OverDrive_BackupGatekeeper();
+    Test_OverDrive_VEH_ForensicLog();
+    Test_PE_LAA_BitFlag();
+
+    std::cout << "\n====================================================================\n";
+    std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("
+              << (g_passedTests * 100 / g_totalTests) << "%)\n";
+    std::cout << "====================================================================\n";
+
+    return (g_passedTests == g_totalTests) ? 0 : 1;
+}
