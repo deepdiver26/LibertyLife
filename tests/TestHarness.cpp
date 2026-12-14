@@ -14,6 +14,9 @@
 #include "../include/OverDrive_Clamping.h"
 #include "../include/OverDrive_Backup.h"
 #include "../include/OverDrive_VEH.h"
+#include "../include/OverDrive_Waiver.h"
+#include "../include/TelemetryHUD.h"
+#include "../include/ArchetypeSpawner.h"
 
 namespace fs = std::filesystem;
 
@@ -340,6 +343,43 @@ void Test_PE_LAA_BitFlag() {
     fs::remove(dummyExe);
 }
 
+void Test_Milestones_HUD_Archetype_Waiver() {
+    std::cout << "\n=== [TEST 10] F9 Telemetry HUD, Archetype Spawner & Machine-Salted Waiver ===\n";
+
+    // 1. Telemetry HUD formatting
+    TelemetrySnapshot snap;
+    snap.districtName = "Bedford Point";
+    snap.streetName = "Bedford Point Grand Avenue";
+    snap.targetLoadTier = 100;
+    snap.dayName = "Monday";
+    snap.phaseName = "Lunchtime Drift (12:00-13:30)";
+    snap.activeGhostPeds = 1024;
+    snap.totalGhostBytes = 1024 * 16;
+    snap.uncappedActive = false;
+
+    TelemetryHUD::Instance().SetVisible(true);
+    std::string hud = TelemetryHUD::Instance().FormatHudOverlay(snap);
+    TEST_ASSERT(hud.find("~b~LibertyLife") != std::string::npos, "Telemetry HUD uses Rockstar ~b~ color token");
+    TEST_ASSERT(hud.find("100 peds/street") != std::string::npos, "Telemetry HUD displays 100 peds/street load tier");
+    TEST_ASSERT(hud.find("SAFE_CLAMPED") != std::string::npos, "Telemetry HUD displays OverDrive safety state");
+
+    // 2. Archetype Spawner model resolution
+    GhostPedestrian16 ghost{};
+    ghost.archetypeID = ARCHETYPE_CIVILIAN_MALE;
+    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_PORTLAND_HARBOR, PHASE_COMMUTE_MORNING) == 48,
+                "Portland Harbor morning commute resolves to Dockworker model (48)");
+    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_TORRINGTON, PHASE_WORK_MORNING) == 34,
+                "Torrington work hours resolve to Corporate Suit model (34)");
+    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_RED_LIGHT_ZONE, PHASE_WEEKEND_LEISURE) == 43,
+                "Red Light weekend leisure resolves to Nightclubber model (43)");
+
+    // 3. Machine-Salted OverDrive_SessionKey Waiver
+    std::string key = OverDriveWaiver::GenerateMachineSessionKey();
+    TEST_ASSERT(key.find("-SESSION") != std::string::npos, "Machine-salted session key generated in XXXX-XXXX-XXXX-SESSION format");
+    TEST_ASSERT(OverDriveWaiver::ValidateSessionKey(key) == true, "Valid machine-salted session key accepted");
+    TEST_ASSERT(OverDriveWaiver::ValidateSessionKey("0000-0000-0000-SESSION") == false, "Forged session key rejected");
+}
+
 int main() {
     std::cout << "====================================================================\n";
     std::cout << "  LibertyLife & OverDrive Runtime Subsystem Test Harness\n";
@@ -355,6 +395,7 @@ int main() {
     Test_OverDrive_BackupGatekeeper();
     Test_OverDrive_VEH_ForensicLog();
     Test_PE_LAA_BitFlag();
+    Test_Milestones_HUD_Archetype_Waiver();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("

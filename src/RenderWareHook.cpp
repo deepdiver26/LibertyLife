@@ -32,10 +32,13 @@ namespace {
         }
     }
 
-    // GTA III v1.0 & v1.1 CPopulation::MaxNumberOfPedsInUse addresses
+    // GTA III v1.0 & v1.1 CPopulation::MaxNumberOfPedsInUse & PedDensityMultiplier addresses
     constexpr uintptr_t ADDR_MAX_PEDS_V10 = 0x005F6008;
     constexpr uintptr_t ADDR_MAX_PEDS_V11 = 0x005F5ED8;
+    constexpr uintptr_t ADDR_PED_DENS_V10 = 0x005F601C;
+    constexpr uintptr_t ADDR_PED_DENS_V11 = 0x005F5EEC;
     uintptr_t g_resolvedMaxPedsAddr = 0;
+    uintptr_t g_resolvedPedDensAddr = 0;
 
     void ApplyDynamicPopulationCap(uint32_t targetLoad) {
         if (g_resolvedMaxPedsAddr == 0) {
@@ -48,6 +51,21 @@ namespace {
         }
         if (g_resolvedMaxPedsAddr != 0) {
             SafeWriteMemory(g_resolvedMaxPedsAddr, static_cast<int32_t>(targetLoad));
+        }
+
+        if (g_resolvedPedDensAddr == 0) {
+            float d11 = 0.0f, d10 = 0.0f;
+            if (SafeReadMemory(ADDR_PED_DENS_V11, d11) && d11 >= 0.2f && d11 <= 10.0f) {
+                g_resolvedPedDensAddr = ADDR_PED_DENS_V11;
+            } else if (SafeReadMemory(ADDR_PED_DENS_V10, d10) && d10 >= 0.2f && d10 <= 10.0f) {
+                g_resolvedPedDensAddr = ADDR_PED_DENS_V10;
+            }
+        }
+        if (g_resolvedPedDensAddr != 0) {
+            float mult = static_cast<float>(targetLoad) / 25.0f;
+            if (mult < 0.4f) mult = 0.4f;
+            if (mult > 4.0f) mult = 4.0f;
+            SafeWriteMemory(g_resolvedPedDensAddr, mult);
         }
     }
 }
@@ -118,6 +136,21 @@ void LibertyLifeCore::SyncLiveGameState() {
             // Reconstitute nearby ghost pedestrians up to the dynamic street quota
             std::vector<GhostPedestrian16> pedsToSpawn;
             m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
+
+            // Periodic live status log (~every 2 seconds)
+            static uint32_t s_logCounter = 0;
+            if ((++s_logCounter % 40) == 1) {
+                std::ofstream status("LibertyLife_Status.log", std::ios::trunc);
+                if (status.is_open()) {
+                    status << "Street: " << m_currentStreetName << "\n"
+                           << "TargetLoad: " << m_currentTargetStreetLoad << "\n"
+                           << "CamPos: (" << camX << ", " << camY << ", " << camZ << ")\n"
+                           << "Clock: " << static_cast<int>(m_scheduler.GetHour()) << ":"
+                           << static_cast<int>(m_scheduler.GetMinute()) << " (" << m_scheduler.GetDayName() << ")\n"
+                           << "MaxPedsAddr: 0x" << std::hex << g_resolvedMaxPedsAddr << "\n"
+                           << "PedDensAddr: 0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n";
+                }
+            }
         }
     }
 }

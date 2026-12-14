@@ -23,6 +23,9 @@ set(CORE_SOURCES
     src/OverDrive_Clamping.cpp
     src/OverDrive_Backup.cpp
     src/OverDrive_VEH.cpp
+    src/OverDrive_Waiver.cpp
+    src/TelemetryHUD.cpp
+    src/ArchetypeSpawner.cpp
     src/RenderWareHook.cpp
 )
 

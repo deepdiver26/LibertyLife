@@ -6,6 +6,7 @@
 #include "../include/OverDrive_Clamping.h"
 #include "../include/OverDrive_Backup.h"
 #include "../include/OverDrive_VEH.h"
+#include "../include/OverDrive_Waiver.h"
 #include "../include/Config.h"
 
 static std::atomic<bool> g_running{ false };
@@ -53,12 +54,15 @@ static void OnPluginAttach(HMODULE hModule) {
     // If cPedTurnLNPCLott < 100,000 ms, trips interrupt, rewrites disk, and renders modal
     OverDriveClamping::EnforceSafetyFloor(iniPath, config);
 
-    // 4. Pre-Execution Backup Gatekeeper: if experimental/uncapped mode is active
+    // 4. Pre-Execution Backup Gatekeeper & Phase 3 Machine-Salted Waiver Check
     if (config.uncappedActive || !config.overDriveSafeMode) {
         std::wstring backupDir(config.backupDirectory.begin(), config.backupDirectory.end());
         if (!OverDriveBackup::VerifyBackupIntegrity(backupDir, L".")) {
             OverDriveBackup::ShowBackupRequiredModal();
             return;
+        }
+        if (config.uncappedActive && !OverDriveWaiver::ValidateSessionKey(config.sessionKey)) {
+            config.uncappedActive = false; // Downgrade to Safe Clamped Mode if waiver key is invalid
         }
     }
 
