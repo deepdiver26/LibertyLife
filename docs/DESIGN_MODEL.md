@@ -61,7 +61,7 @@ Phase 1 is focused on the **background framework** and **actual visible crowds**
 ### 4.4 The Ped Brain (3D & 2D) & Hub Entry Despawn
 * **3D Brain (Inside `95m / 115m`):**
   * **Dual-Whisker `±30°` Raycasts:** When blocked by an obstacle (`Z`), the ped (`O`) fires `+30°` and `-30°` raycasts (`~3.0m` range) to pick the clear side and sidestep around it.
-  * **Car Yielding:** Pauses briefly if a moving vehicle is directly ahead.
+  * **Car Yielding & Curb-Safe Evasion (Anti-"Jump Into Road" Fix):** Replaces GTA III's notorious panic-dive into oncoming traffic—evasion always biases **away from the road centerline / back onto the sidewalk**, and peds pause at curbs if a vehicle is approaching.
   * **Player Interaction Override:** Carjacking, punching, or shooting breaks the ped out of its schedule into GTA III's combat/flee AI.
   * **3D Stuck Watchdog:** If a 3D ped hasn't moved `> 1m` in `2.5s`, nudge it or advance to the next node.
   * **Hub Entry Despawn (`3.5m`):** Upon arriving within `3.5m` of a Work, Home, or Food destination hub, despawn cleanly into an "indoors" state to avoid awkward doorway pile-ups.
