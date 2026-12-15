@@ -160,10 +160,12 @@ public:
     // Dynamic crowd injection / spatial query
     size_t CountPedsInRadius(float centerX, float centerY, float radiusMeters) const;
 
-    // Serialization & 2DPedDB persistence (harmless ~12.8 KB binary state table)
+    // Serialization & 2DPedDB persistence (harmless ~12.8 KB binary + human-readable CSV)
     size_t TotalMemoryBytes() const { return m_pool.size() * sizeof(GhostPedestrian16); }
     bool SaveToDB(const std::string& dbPath, IslandID island) const;
     bool LoadFromDB(const std::string& dbPath, IslandID expectedIsland);
+    using AreaLookupFn = const char* (*)(float x, float y, void* userCtx);
+    bool SaveToCSV(const std::string& csvPath, IslandID island, AreaLookupFn areaFn = nullptr, void* userCtx = nullptr) const;
 
     // Granular diagnostic telemetry for mega-log bug hunting
     void EvaluateWhiskerRaycasts(const std::vector<TransitNode>& nodes);

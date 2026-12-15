@@ -482,6 +482,24 @@ void Test_VerboseDebug_RaycastsAndStretchBreakdown() {
     TEST_ASSERT(reloaded.GetActiveCount() == 10, "2DPedDB preserved exact citizen count");
     TEST_ASSERT(reloaded.LoadFromDB("Test_2DPedDB.bin", ISLAND_STAUNTON) == false, "2DPedDB rejects mismatched island");
     fs::remove("Test_2DPedDB.bin");
+
+    // Verify human-readable 2DPedDB CSV spreadsheet export
+    fs::remove("Test_2DPedDB.csv");
+    auto areaLookup = [](float x, float y, void* ctx) -> const char* {
+        auto* m = static_cast<const SpatialDistrictManager*>(ctx);
+        const AABB3D* d = m->FindDistrictByPoint2D(x, y);
+        return d ? d->name : nullptr;
+    };
+    TEST_ASSERT(pool.SaveToCSV("Test_2DPedDB.csv", ISLAND_PORTLAND, areaLookup, &distMgr) == true, "2DPedDB CSV spreadsheet exported");
+    std::string csvStr;
+    {
+        std::ifstream csvIn("Test_2DPedDB.csv");
+        csvStr.assign((std::istreambuf_iterator<char>(csvIn)), std::istreambuf_iterator<char>());
+    }
+    TEST_ASSERT(csvStr.find("PedID,T_start,T_TimeOut,PedLocation,PedGnrlArea,ConsumedMem") != std::string::npos,
+                "2DPedDB CSV contains requested spreadsheet columns");
+    TEST_ASSERT(csvStr.find("16 B") != std::string::npos, "2DPedDB CSV logs 16 B consumed memory per ped");
+    fs::remove("Test_2DPedDB.csv");
 }
 
 void Test_ProcessTelemetry_MemoryAndGraph() {

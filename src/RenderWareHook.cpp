@@ -195,6 +195,13 @@ namespace {
             SafeWriteMemory(g_resolvedPedDensAddr, mult);
         }
     }
+
+    const char* LookupDistrictName2D(float x, float y, void* ctx) {
+        auto* mgr = static_cast<const SpatialDistrictManager*>(ctx);
+        if (!mgr) return nullptr;
+        const AABB3D* d = mgr->FindDistrictByPoint2D(x, y);
+        return d ? d->name : nullptr;
+    }
 }
 
 LibertyLifeCore& LibertyLifeCore::Instance() {
@@ -227,6 +234,7 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
 void LibertyLifeCore::Shutdown() {
     if (!m_initialized) return;
     m_ghostPool.SaveToDB("LibertyLife_2DPedDB.bin", m_activeIsland);
+    m_ghostPool.SaveToCSV("LibertyLife_2DPedDB.csv", m_activeIsland, &LookupDistrictName2D, &m_districtManager);
     m_initialized = false;
 }
 
@@ -291,10 +299,11 @@ void LibertyLifeCore::SyncLiveGameState() {
             size_t reconstitutedThisTick = m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
             m_ghostPool.EvaluateWhiskerRaycasts(m_districtManager.GetWaypointsForIsland(m_activeIsland));
 
-            // Persist 2DPedDB (~12.8 KB) every 10s in both Dev and Release builds
+            // Persist 2DPedDB (~12.8 KB binary + human-readable CSV) every 10s in both Dev and Release builds
             static uint32_t s_dbSaveCounter = 0;
             if ((++s_dbSaveCounter % 100) == 1) {
                 m_ghostPool.SaveToDB("LibertyLife_2DPedDB.bin", m_activeIsland);
+                m_ghostPool.SaveToCSV("LibertyLife_2DPedDB.csv", m_activeIsland, &LookupDistrictName2D, &m_districtManager);
             }
 
 #ifndef LIBERTYLIFE_NO_TELEMETRY

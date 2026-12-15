@@ -1,6 +1,7 @@
 #include "../include/GhostPedestrian.h"
 #include <algorithm>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <cmath>
 
@@ -400,6 +401,34 @@ bool GhostPedestrianPool::LoadFromDB(const std::string& dbPath, IslandID expecte
     m_recycledTimeoutCount = hdr.recycled;
     m_hubDespawnCount = hdr.hubEntries;
     return true;
+}
+
+bool GhostPedestrianPool::SaveToCSV(const std::string& csvPath, IslandID island, AreaLookupFn areaFn, void* userCtx) const {
+    if (m_pool.empty()) return false;
+    std::ofstream csv(csvPath, std::ios::trunc);
+    if (!csv.is_open()) return false;
+
+    csv << "PedID,T_start,T_TimeOut,PedLocation,PedGnrlArea,ConsumedMem\n";
+    const char* islandName = GetIslandName(island);
+
+    for (size_t i = 0; i < m_pool.size(); ++i) {
+        const auto& p = m_pool[i];
+        float x = DecompressCoord(p.currentX);
+        float y = DecompressCoord(p.currentY);
+        const char* district = (areaFn != nullptr) ? areaFn(x, y, userCtx) : nullptr;
+
+        csv << "Ped#" << i << ","
+            << p.departureTime << "s,"
+            << p.stretchTimeoutSec << "s,"
+            << "\"(" << std::fixed << std::setprecision(1) << x << ", " << y << ")\",";
+        if (district && district[0] != '\0') {
+            csv << "\"" << district << ", " << islandName << "\",";
+        } else {
+            csv << "\"" << islandName << "\",";
+        }
+        csv << sizeof(GhostPedestrian16) << " B\n";
+    }
+    return csv.good();
 }
 
 void GhostPedestrianPool::PushDebugEvent(const std::string& evt) {
