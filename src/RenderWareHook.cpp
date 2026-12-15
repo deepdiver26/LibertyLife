@@ -143,7 +143,7 @@ namespace {
 
     struct Vec3 { float x, y, z; };
     using SetObjectiveVecFn = void(__thiscall*)(void* pPed, int objective, Vec3 dest);
-    using FindNodeClosestFn = int(__thiscall*)(void* pPaths, Vec3 coors, uint8_t nodeType, float distLimit, bool b1, bool b2, bool b3);
+    using FindNodeClosestFn = int(__thiscall*)(void* pPaths, Vec3 coors, uint8_t nodeType, float distLimit, bool ignoreDisabled, bool ignoreBetweenLevels);
     using ProcessLosFn = bool(__cdecl*)(const Vec3& origin, const Vec3& target, void* outColPoint, void*& outEntity,
                                         bool buildings, bool vehicles, bool peds, bool objects, bool dummies,
                                         bool doSeeThrough, bool doCamIgnore);
@@ -158,7 +158,7 @@ namespace {
 
     // Fires real CWorld::ProcessLineOfSight +-30 degree whisker rays on the main thread
     void FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY) {
-        auto losFn = reinterpret_cast<ProcessLosFn>(GTA3Engine::ADDR_PROCESS_LOS);
+        auto losFn = reinterpret_cast<ProcessLosFn>(g_isVersion11 ? GTA3Engine::ADDR_PROCESS_LOS_V11 : GTA3Engine::ADDR_PROCESS_LOS_V10);
         constexpr float RANGE = 3.0f;
         constexpr float COS30 = 0.8660254f;
         constexpr float SIN30 = 0.5f;
@@ -194,7 +194,7 @@ namespace {
                 (camX != 0.0f || camY != 0.0f)) {
                 void* thePaths = reinterpret_cast<void*>(g_isVersion11 ? GTA3Engine::ADDR_THE_PATHS_V11 : GTA3Engine::ADDR_THE_PATHS_V10);
                 auto findNode = reinterpret_cast<FindNodeClosestFn>(GTA3Engine::ADDR_FIND_NODE_CLOSEST);
-                int nodeIdx = findNode(thePaths, Vec3{ camX, camY, camZ }, 1, 50.0f, false, false, false);
+                int nodeIdx = findNode(thePaths, Vec3{ camX, camY, camZ }, 1, 50.0f, false, false);
                 if (nodeIdx >= 0) {
                     g_sidewalkSnaps++;
                 }

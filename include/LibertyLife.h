@@ -45,7 +45,8 @@ namespace GTA3Engine {
     constexpr uintptr_t ADDR_THE_PATHS_V10      = 0x008F6754;
     constexpr uintptr_t ADDR_THE_PATHS_V11      = 0x008F690C;
     constexpr uintptr_t ADDR_FIND_NODE_CLOSEST  = 0x0042CC30;
-    constexpr uintptr_t ADDR_PROCESS_LOS        = 0x004AF970;
+    constexpr uintptr_t ADDR_PROCESS_LOS_V10    = 0x004AF970;
+    constexpr uintptr_t ADDR_PROCESS_LOS_V11    = 0x004AFA60;
 }
 
 class LibertyLifeCore {
