@@ -113,6 +113,20 @@ void SpatialDistrictManager::InitializeDefaultDistricts() {
     m_waypoints.push_back({ 702, 250.0f, -200.0f, 30.0f, DISTRICT_BEDFORD_POINT });
 }
 
+std::vector<TransitNode> SpatialDistrictManager::GetWaypointsForIsland(IslandID island) const {
+    std::vector<TransitNode> out;
+    for (const auto& node : m_waypoints) {
+        if (DetectActiveIsland(node.x, node.y) == island) {
+            out.push_back(node);
+        }
+    }
+    if (out.empty()) {
+        // Fallback if an island has no dedicated nodes yet
+        return m_waypoints;
+    }
+    return out;
+}
+
 void SpatialDistrictManager::InitializeStreetCorridors() {
     m_streets.clear();
 

@@ -160,11 +160,13 @@ public:
     // Dynamic crowd injection / spatial query
     size_t CountPedsInRadius(float centerX, float centerY, float radiusMeters) const;
 
-    // Serialization helper
+    // Serialization & 2DPedDB persistence (harmless ~12.8 KB binary state table)
     size_t TotalMemoryBytes() const { return m_pool.size() * sizeof(GhostPedestrian16); }
+    bool SaveToDB(const std::string& dbPath, IslandID island) const;
+    bool LoadFromDB(const std::string& dbPath, IslandID expectedIsland);
 
     // Granular diagnostic telemetry for mega-log bug hunting
-    void EvaluateWhiskerRaycasts();
+    void EvaluateWhiskerRaycasts(const std::vector<TransitNode>& nodes);
     const WhiskerRaycastStats& GetRaycastStats() const { return m_rayStats; }
     std::vector<StretchOccupancyStats> GetStretchBreakdown(const std::vector<TransitNode>& nodes) const;
     std::vector<std::string> DrainDebugEvents();
@@ -176,6 +178,7 @@ private:
     float m_simClockSeconds = 0.0f;
     uint32_t m_recycledTimeoutCount = 0;
     uint32_t m_hubDespawnCount = 0;
+    size_t m_nextRecycleSlot = 0;
     WhiskerRaycastStats m_rayStats{};
     std::vector<std::string> m_debugEvents;
 };

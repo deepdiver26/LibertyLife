@@ -91,6 +91,7 @@ public:
     const std::vector<AABB3D>& GetAllDistricts() const { return m_districts; }
     const std::vector<StreetCorridor>& GetAllStreets() const { return m_streets; }
     const std::vector<TransitNode>& GetDefaultWaypoints() const { return m_waypoints; }
+    std::vector<TransitNode> GetWaypointsForIsland(IslandID island) const;
 
 private:
     std::vector<AABB3D> m_districts;

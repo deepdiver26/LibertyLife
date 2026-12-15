@@ -216,7 +216,9 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
 
     size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
     size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
-    m_ghostPool.InitializeDefaultCitizens(m_districtManager.GetDefaultWaypoints(), citizensToSeed);
+    if (!m_ghostPool.LoadFromDB("LibertyLife_2DPedDB.bin", m_activeIsland)) {
+        m_ghostPool.InitializeDefaultCitizens(m_districtManager.GetWaypointsForIsland(m_activeIsland), citizensToSeed);
+    }
 
     m_initialized = true;
     return true;
@@ -224,6 +226,7 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
 
 void LibertyLifeCore::Shutdown() {
     if (!m_initialized) return;
+    m_ghostPool.SaveToDB("LibertyLife_2DPedDB.bin", m_activeIsland);
     m_initialized = false;
 }
 
@@ -274,13 +277,25 @@ void LibertyLifeCore::SyncLiveGameState() {
                 }
             }
 
-            m_activeIsland = DetectActiveIsland(camX, camY);
+            IslandID detectedIsland = DetectActiveIsland(camX, camY);
+            if (detectedIsland != m_activeIsland) {
+                m_activeIsland = detectedIsland;
+                size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
+                size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
+                m_ghostPool.InitializeDefaultCitizens(m_districtManager.GetWaypointsForIsland(m_activeIsland), citizensToSeed);
+            }
 
-            // 95m / 115m Hysteresis bubble maintenance + 10 Hz reconstitution + whisker evaluation
+            // 95m / 115m Hysteresis bubble maintenance + 10 Hz reconstitution + heading-relative whisker evaluation
             size_t deallocatedThisTick = m_ghostPool.DeallocateBeyondHysteresis(camX, camY);
             std::vector<GhostPedestrian16> pedsToSpawn;
             size_t reconstitutedThisTick = m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
-            m_ghostPool.EvaluateWhiskerRaycasts();
+            m_ghostPool.EvaluateWhiskerRaycasts(m_districtManager.GetWaypointsForIsland(m_activeIsland));
+
+            // Persist 2DPedDB (~12.8 KB) every 10s in both Dev and Release builds
+            static uint32_t s_dbSaveCounter = 0;
+            if ((++s_dbSaveCounter % 100) == 1) {
+                m_ghostPool.SaveToDB("LibertyLife_2DPedDB.bin", m_activeIsland);
+            }
 
 #ifndef LIBERTYLIFE_NO_TELEMETRY
             // Periodic live status log (~every 2 seconds at 10 Hz)
@@ -451,7 +466,7 @@ void LibertyLifeCore::OnEngineTick(float deltaSeconds) {
     m_ghostPool.UpdateVirtualTransit(
         deltaSeconds,
         m_scheduler.GetTotalInGameMinutes(),
-        m_districtManager.GetDefaultWaypoints()
+        m_districtManager.GetWaypointsForIsland(m_activeIsland)
     );
 
     if (m_scheduler.CheckLotteryTrigger(m_config.cPedTurnLNPCLott)) {
@@ -461,7 +476,7 @@ void LibertyLifeCore::OnEngineTick(float deltaSeconds) {
 
 void LibertyLifeCore::ExecuteLotteryTick() {
     SchedulePhase currentPhase = m_scheduler.GetCurrentPhase();
-    const auto& waypoints = m_districtManager.GetDefaultWaypoints();
+    const auto waypoints = m_districtManager.GetWaypointsForIsland(m_activeIsland);
     if (waypoints.empty()) return;
 
     size_t count = m_ghostPool.GetActiveCount();

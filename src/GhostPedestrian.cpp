@@ -1,5 +1,6 @@
 #include "../include/GhostPedestrian.h"
 #include <algorithm>
+#include <fstream>
 #include <sstream>
 #include <cmath>
 
@@ -311,7 +312,7 @@ bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t ar
         }
     }
 
-    if (m_pool.size() < MAX_GHOST_PEDS) {
+    if (m_pool.size() < ISLAND_TOTAL_BUDGET) {
         GhostPedestrian16 ped{};
         ped.currentX = CompressCoord(worldX);
         ped.currentY = CompressCoord(worldY);
@@ -330,7 +331,75 @@ bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t ar
         return true;
     }
 
+    // Strict 800-slot cap: recycle an existing 2D slot instead of growing the pool
+    if (!m_pool.empty()) {
+        size_t idx = m_nextRecycleSlot % m_pool.size();
+        m_nextRecycleSlot = (idx + 1) % m_pool.size();
+        auto& ped = m_pool[idx];
+        ped.currentX = CompressCoord(worldX);
+        ped.currentY = CompressCoord(worldY);
+        ped.archetypeID = archetype;
+        ped.schedulePhase = schedulePhase;
+        ped.targetNodeID = targetNode;
+        ped.departureTime = nowSec;
+        ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(60.0f);
+        ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | (ped.transitFlags & TRANSIT_WORKING_CLASS);
+        return true;
+    }
+
     return false;
+}
+
+#pragma pack(push, 1)
+struct PedDBHeader {
+    uint32_t magic;       // 'LL2D' (0x44324C4C)
+    uint16_t version;     // 1
+    uint8_t  islandId;    // Active IslandID
+    uint8_t  reserved;
+    uint32_t count;       // Number of GhostPedestrian16 records
+    uint32_t recycled;    // WatchdogRecycled counter
+    uint32_t hubEntries;  // HubEntries counter
+};
+#pragma pack(pop)
+
+bool GhostPedestrianPool::SaveToDB(const std::string& dbPath, IslandID island) const {
+    if (m_pool.empty()) return false;
+    std::ofstream out(dbPath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) return false;
+
+    PedDBHeader hdr{};
+    hdr.magic      = 0x44324C4Cu;
+    hdr.version    = 1;
+    hdr.islandId   = static_cast<uint8_t>(island);
+    hdr.count      = static_cast<uint32_t>(m_pool.size());
+    hdr.recycled   = m_recycledTimeoutCount;
+    hdr.hubEntries = m_hubDespawnCount;
+
+    out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
+    out.write(reinterpret_cast<const char*>(m_pool.data()),
+              static_cast<std::streamsize>(m_pool.size() * sizeof(GhostPedestrian16)));
+    return out.good();
+}
+
+bool GhostPedestrianPool::LoadFromDB(const std::string& dbPath, IslandID expectedIsland) {
+    std::ifstream in(dbPath, std::ios::binary);
+    if (!in.is_open()) return false;
+
+    PedDBHeader hdr{};
+    in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr));
+    if (!in.good() || hdr.magic != 0x44324C4Cu || hdr.version != 1) return false;
+    if (hdr.islandId != static_cast<uint8_t>(expectedIsland)) return false;
+    if (hdr.count == 0 || hdr.count > MAX_GHOST_PEDS) return false;
+
+    std::vector<GhostPedestrian16> loaded(hdr.count);
+    in.read(reinterpret_cast<char*>(loaded.data()),
+            static_cast<std::streamsize>(hdr.count * sizeof(GhostPedestrian16)));
+    if (!in.good()) return false;
+
+    m_pool = std::move(loaded);
+    m_recycledTimeoutCount = hdr.recycled;
+    m_hubDespawnCount = hdr.hubEntries;
+    return true;
 }
 
 void GhostPedestrianPool::PushDebugEvent(const std::string& evt) {
@@ -346,8 +415,8 @@ std::vector<std::string> GhostPedestrianPool::DrainDebugEvents() {
     return out;
 }
 
-void GhostPedestrianPool::EvaluateWhiskerRaycasts() {
-    // Evaluates +-30 degree whisker probes for active 3D-bubble peds within 1.8m of another ped
+void GhostPedestrianPool::EvaluateWhiskerRaycasts(const std::vector<TransitNode>& nodes) {
+    // Evaluates heading-relative +-30 deg whisker probes for active 3D-bubble peds within 1.8m
     m_rayStats.firedLastTick = 0;
     const float proxSq = 1.8f * 1.8f;
 
@@ -363,6 +432,21 @@ void GhostPedestrianPool::EvaluateWhiskerRaycasts() {
         float ax = DecompressCoord(pA.currentX);
         float ay = DecompressCoord(pA.currentY);
 
+        // Compute ped's forward heading vector toward its target node
+        float fx = 0.0f, fy = 1.0f;
+        for (const auto& n : nodes) {
+            if (n.id == pA.targetNodeID) {
+                float tx = n.x - ax;
+                float ty = n.y - ay;
+                float len = std::sqrt(tx * tx + ty * ty);
+                if (len > 0.01f) {
+                    fx = tx / len;
+                    fy = ty / len;
+                }
+                break;
+            }
+        }
+
         bool leftBlocked = false;
         bool rightBlocked = false;
 
@@ -372,8 +456,10 @@ void GhostPedestrianPool::EvaluateWhiskerRaycasts() {
             float dx = DecompressCoord(pB.currentX) - ax;
             float dy = DecompressCoord(pB.currentY) - ay;
             if ((dx * dx + dy * dy) <= proxSq) {
-                if (dx >= 0.0f) rightBlocked = true;
-                else leftBlocked = true;
+                // 2D cross product (forward x delta): > 0 is Left, < 0 is Right relative to heading
+                float cross = (fx * dy) - (fy * dx);
+                if (cross >= 0.0f) leftBlocked = true;
+                else rightBlocked = true;
             }
         }
 

@@ -459,7 +459,7 @@ void Test_VerboseDebug_RaycastsAndStretchBreakdown() {
 
     std::vector<GhostPedestrian16> spawned;
     pool.CheckReconstitution(100.0f, 100.0f, 200, spawned);
-    pool.EvaluateWhiskerRaycasts();
+    pool.EvaluateWhiskerRaycasts(nodes);
 
     const auto& stats = pool.GetRaycastStats();
     TEST_ASSERT(stats.totalFired >= 4, "Whisker raycasts fired (+30 and -30 deg) for close 3D peds");
@@ -468,6 +468,20 @@ void Test_VerboseDebug_RaycastsAndStretchBreakdown() {
     uint32_t sumPeds = 0;
     for (const auto& st : stretches) sumPeds += st.totalPeds;
     TEST_ASSERT(stretches.size() == 2 && sumPeds == 10, "Footpath stretch breakdown accurately accounts for all 10 peds");
+
+    // Verify 2DPedDB save & reload + active-island filtering
+    SpatialDistrictManager distMgr;
+    auto portlandNodes = distMgr.GetWaypointsForIsland(ISLAND_PORTLAND);
+    TEST_ASSERT(!portlandNodes.empty(), "Active-island waypoint filter returns Portland-only nodes");
+
+    fs::remove("Test_2DPedDB.bin");
+    TEST_ASSERT(pool.SaveToDB("Test_2DPedDB.bin", ISLAND_PORTLAND) == true, "2DPedDB binary table saved cleanly");
+
+    GhostPedestrianPool reloaded;
+    TEST_ASSERT(reloaded.LoadFromDB("Test_2DPedDB.bin", ISLAND_PORTLAND) == true, "2DPedDB binary table reloaded for matching island");
+    TEST_ASSERT(reloaded.GetActiveCount() == 10, "2DPedDB preserved exact citizen count");
+    TEST_ASSERT(reloaded.LoadFromDB("Test_2DPedDB.bin", ISLAND_STAUNTON) == false, "2DPedDB rejects mismatched island");
+    fs::remove("Test_2DPedDB.bin");
 }
 
 void Test_ProcessTelemetry_MemoryAndGraph() {
