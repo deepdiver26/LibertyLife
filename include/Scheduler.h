@@ -21,11 +21,12 @@ enum SchedulePhase : uint8_t {
     PHASE_WORK_MORNING      = 1, // 09:30 - 12:00 (On-site work)
     PHASE_LUNCHTIME_DRIFT   = 2, // 12:00 - 13:30 (Sidewalk diners & vendors)
     PHASE_WORK_AFTERNOON    = 3, // 13:30 - 17:00 (Industrial / Corporate shift)
-    PHASE_EVENING_EGRESS    = 4, // 17:00 - 19:30 (Flow reverses home)
-    PHASE_EVENING_LEISURE   = 5, // 19:30 - 22:00 (Neighborhood social)
-    PHASE_NIGHT_QUIET       = 6, // 22:00 - 07:00 (Residential curfew / low ambient)
-    PHASE_WEEKEND_LEISURE   = 7, // Friday night - Sunday: Promenades & red-light districts (+300%)
-    PHASE_COUNT             = 8
+    PHASE_EVENING_EGRESS    = 4, // 17:00 - 19:30 (Flow reverses home, ~18:00 peak)
+    PHASE_DINNER_DRIFT      = 5, // 19:30 - 21:30 (Dinner influx at food/commercial hubs)
+    PHASE_EVENING_LEISURE   = 6, // 21:30 - 22:30 (Neighborhood social / nightlife ramp)
+    PHASE_NIGHT_QUIET       = 7, // 22:30 - 07:00 (Residential curfew / nightlife)
+    PHASE_WEEKEND_LEISURE   = 8, // Friday night - Sunday: Promenades & red-light districts (+300%)
+    PHASE_COUNT             = 9
 };
 
 // Scheduler constants

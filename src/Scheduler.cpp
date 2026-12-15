@@ -68,13 +68,16 @@ SchedulePhase TemporalScheduler::GetCurrentPhase() const {
         // 13:30 - 17:00 Afternoon shift
         return PHASE_WORK_AFTERNOON;
     } else if (timeMinutes >= 1020 && timeMinutes < 1170) {
-        // 17:00 - 19:30 Evening egress
+        // 17:00 - 19:30 Evening egress (~18:00 return home)
         return PHASE_EVENING_EGRESS;
-    } else if (timeMinutes >= 1170 && timeMinutes < 1320) {
-        // 19:30 - 22:00 Evening leisure
+    } else if (timeMinutes >= 1170 && timeMinutes < 1290) {
+        // 19:30 - 21:30 Dinner drift (food & diner influx)
+        return PHASE_DINNER_DRIFT;
+    } else if (timeMinutes >= 1290 && timeMinutes < 1350) {
+        // 21:30 - 22:30 Evening leisure
         return PHASE_EVENING_LEISURE;
     } else {
-        // 22:00 - 07:00 Night quiet
+        // 22:30 - 07:00 Night quiet / nightlife
         return PHASE_NIGHT_QUIET;
     }
 }
@@ -93,8 +96,9 @@ const char* TemporalScheduler::GetPhaseName() const {
         "Lunchtime Drift (12:00-13:30)",
         "Afternoon Shift (13:30-17:00)",
         "Evening Egress (17:00-19:30)",
-        "Evening Leisure (19:30-22:00)",
-        "Night Quiet (22:00-07:00)",
+        "Dinner Drift (19:30-21:30)",
+        "Evening Leisure (21:30-22:30)",
+        "Night Quiet (22:30-07:00)",
         "Weekend Leisure & Nightlife (+300%)"
     };
     return s_phases[GetCurrentPhase()];
@@ -133,7 +137,7 @@ float TemporalScheduler::GetCommercialDensityMultiplier() const {
         return 0.6f;
     }
     SchedulePhase phase = GetCurrentPhase();
-    if (phase == PHASE_LUNCHTIME_DRIFT) {
+    if (phase == PHASE_LUNCHTIME_DRIFT || phase == PHASE_DINNER_DRIFT) {
         return 2.2f; // Crowded sidewalks around diners/shops
     }
     if (phase == PHASE_WORK_MORNING || phase == PHASE_WORK_AFTERNOON) {

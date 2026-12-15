@@ -46,7 +46,9 @@ void GhostPedestrianPool::InitializeDefaultCitizens(const std::vector<TransitNod
 
         ped.schedulePhase = 0; // Commute morning
         ped.departureTime = 0;
-        ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING;
+        // 65% Working Class, 35% Standby Class
+        uint16_t classFlag = ((i % 100) < 65) ? TRANSIT_WORKING_CLASS : TRANSIT_NONE;
+        ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | classFlag;
         ped.reservedPadding = 0;
 
         m_pool.push_back(ped);

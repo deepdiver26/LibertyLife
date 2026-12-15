@@ -29,7 +29,8 @@ enum TransitFlags : uint16_t {
     TRANSIT_SHIFT_COMPLETE = 1 << 3,
     TRANSIT_LEISURE        = 1 << 4,
     TRANSIT_RECONSTITUTED  = 1 << 5,
-    TRANSIT_ACTIVE         = 1 << 6
+    TRANSIT_ACTIVE         = 1 << 6,
+    TRANSIT_WORKING_CLASS  = 1 << 7  // 65% Working Class; unset = 35% Standby Class
 };
 
 // Pedestrian Archetypes matching GTA III models and districts
