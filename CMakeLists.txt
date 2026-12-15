@@ -26,6 +26,7 @@ set(CORE_SOURCES
     src/OverDrive_Waiver.cpp
     src/TelemetryHUD.cpp
     src/ArchetypeSpawner.cpp
+    src/ProcessTelemetry.cpp
     src/RenderWareHook.cpp
 )
 

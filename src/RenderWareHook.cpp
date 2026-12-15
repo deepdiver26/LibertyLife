@@ -1,5 +1,6 @@
 #include "../include/LibertyLife.h"
 #include "../include/TelemetryHUD.h"
+#include "../include/ProcessTelemetry.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <filesystem>
@@ -293,12 +294,26 @@ void LibertyLifeCore::SyncLiveGameState() {
                 const auto& rStats = m_ghostPool.GetRaycastStats();
                 std::string ts = GetRealTimestampStr();
 
+                ProcessTelemetry::Instance().RecordSample(
+                    m_ghostPool.GetReconstitutedCount(),
+                    m_ghostPool.GetTracked2DCount(),
+                    rStats.totalFired
+                );
+                const auto& pSample = ProcessTelemetry::Instance().GetLatestSample();
+
                 std::ofstream status("LibertyLife_Status.log", std::ios::trunc);
                 if (status.is_open()) {
                     status << "====================================================================\n"
                            << "  LIBERTYLIFE LIVE SIMULATION & GAME TELEMETRY\n"
                            << "====================================================================\n"
                            << "Timestamp        : " << ts << "\n"
+                           << "ExeSession       : PID=" << ProcessTelemetry::Instance().GetPid()
+                           << " | Started=" << ProcessTelemetry::Instance().GetStartTimeStr()
+                           << " | Uptime=" << std::fixed << std::setprecision(1) << pSample.elapsedSeconds << "s\n"
+                           << "ExeMemoryRAM     : Working=" << pSample.workingSetMB << " MB"
+                           << " | Peak=" << pSample.peakWorkingMB << " MB"
+                           << " | Private=" << pSample.privateBytesMB << " MB"
+                           << " | Virtual=" << pSample.virtualUsedMB << " MB\n"
                            << "GameDay & Time   : " << m_scheduler.GetDayName() << " "
                            << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetHour()) << ":"
                            << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetMinute())
@@ -351,6 +366,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                     s_debugCapReached = true;
                 } else if (s_dbg.is_open()) {
                     const auto& rStats = m_ghostPool.GetRaycastStats();
+                    const auto& pSample = ProcessTelemetry::Instance().GetLatestSample();
                     std::ostringstream chunk;
                     chunk << "\n================================================================================\n"
                           << "[TICK #" << s_logCounter << "] " << GetRealTimestampStr()
@@ -358,6 +374,10 @@ void LibertyLifeCore::SyncLiveGameState() {
                           << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetHour()) << ":"
                           << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetMinute())
                           << " | Phase: " << m_scheduler.GetPhaseName() << "\n"
+                          << "ExeProcess: PID=" << ProcessTelemetry::Instance().GetPid()
+                          << " | Uptime=" << std::fixed << std::setprecision(1) << pSample.elapsedSeconds << "s"
+                          << " | RAM=" << pSample.workingSetMB << "MB (Peak=" << pSample.peakWorkingMB
+                          << "MB, Priv=" << pSample.privateBytesMB << "MB, Virt=" << pSample.virtualUsedMB << "MB)\n"
                           << "Location: Island=" << GetIslandName(m_activeIsland)
                           << " | District=" << districtName
                           << " | Street=" << m_currentStreetName

@@ -7,6 +7,7 @@
 #include "../include/OverDrive_Backup.h"
 #include "../include/OverDrive_VEH.h"
 #include "../include/OverDrive_Waiver.h"
+#include "../include/ProcessTelemetry.h"
 #include "../include/Config.h"
 
 static std::atomic<bool> g_running{ false };
@@ -81,7 +82,8 @@ static void OnPluginAttach(HMODULE hModule) {
     }
     OverDriveVEH::SetTelemetry(telemetry);
 
-    // 6. Initialize LibertyLife Core Simulation Loops with parsed config
+    // 6. Initialize LibertyLife Core Simulation Loops & Process Telemetry
+    ProcessTelemetry::Instance().OnSessionStart(telemetry.laaEnabled);
     LibertyLifeCore::Instance().SetConfig(config);
     LibertyLifeCore::Instance().Initialize(hModule);
 
@@ -96,6 +98,7 @@ static void OnPluginDetach() {
         g_workerThread.join();
     }
     LibertyLifeCore::Instance().Shutdown();
+    ProcessTelemetry::Instance().OnSessionEnd();
     OverDriveVEH::UninstallHandler();
 }
 

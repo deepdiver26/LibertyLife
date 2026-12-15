@@ -17,6 +17,7 @@
 #include "../include/OverDrive_Waiver.h"
 #include "../include/TelemetryHUD.h"
 #include "../include/ArchetypeSpawner.h"
+#include "../include/ProcessTelemetry.h"
 
 namespace fs = std::filesystem;
 
@@ -469,6 +470,34 @@ void Test_VerboseDebug_RaycastsAndStretchBreakdown() {
     TEST_ASSERT(stretches.size() == 2 && sumPeds == 10, "Footpath stretch breakdown accurately accounts for all 10 peds");
 }
 
+void Test_ProcessTelemetry_MemoryAndGraph() {
+    std::cout << "\n=== [TEST 13] Process Telemetry, RAM Tracking & Graph Generation ===\n";
+
+    fs::remove("LibertyLife_Process.log");
+    fs::remove("LibertyLife_Telemetry_Graph.html");
+
+    ProcessTelemetry::Instance().OnSessionStart(true);
+    ProcessTelemetry::Instance().RecordSample(45, 755, 12);
+    ProcessTelemetry::Instance().RecordSample(100, 700, 36);
+    ProcessTelemetry::Instance().OnSessionEnd();
+
+    TEST_ASSERT(fs::exists("LibertyLife_Process.log"), "LibertyLife_Process.log generated with start/end & RAM samples");
+    TEST_ASSERT(fs::exists("LibertyLife_Telemetry_Graph.html"), "LibertyLife_Telemetry_Graph.html SVG graph generated");
+
+    std::ifstream procLog("LibertyLife_Process.log");
+    std::string procStr((std::istreambuf_iterator<char>(procLog)), std::istreambuf_iterator<char>());
+    TEST_ASSERT(procStr.find("[EXECUTABLE SESSION START]") != std::string::npos, "Session start block recorded");
+    TEST_ASSERT(procStr.find("[EXECUTABLE SESSION END]") != std::string::npos, "Session end block recorded");
+    TEST_ASSERT(procStr.find("[ASCII RAM CONSUMPTION GRAPH") != std::string::npos, "ASCII RAM graph generated");
+
+    std::ifstream htmlFile("LibertyLife_Telemetry_Graph.html");
+    std::string htmlStr((std::istreambuf_iterator<char>(htmlFile)), std::istreambuf_iterator<char>());
+    TEST_ASSERT(htmlStr.find("<svg") != std::string::npos && htmlStr.find("<polyline") != std::string::npos, "HTML SVG polyline chart verified");
+
+    fs::remove("LibertyLife_Process.log");
+    fs::remove("LibertyLife_Telemetry_Graph.html");
+}
+
 int main() {
     std::cout << "====================================================================\n";
     std::cout << "  LibertyLife & OverDrive Runtime Subsystem Test Harness\n";
@@ -487,6 +516,7 @@ int main() {
     Test_Milestones_HUD_Archetype_Waiver();
     Test_Phase1_IslandBudget_Hysteresis_Timeout();
     Test_VerboseDebug_RaycastsAndStretchBreakdown();
+    Test_ProcessTelemetry_MemoryAndGraph();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("
