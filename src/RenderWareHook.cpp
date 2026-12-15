@@ -1,6 +1,7 @@
 #include "../include/LibertyLife.h"
 #include "../include/TelemetryHUD.h"
 #include "../include/ProcessTelemetry.h"
+#include "../include/ArchetypeSpawner.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <filesystem>
@@ -131,6 +132,88 @@ namespace {
     RemovePedFn g_origRemovePed = nullptr;
     BYTE g_trampoline[16] = {};
     bool g_removePedHooked = false;
+
+    using AddPedFn = void*(__cdecl*)(int pedType, uint32_t modelIndex, const float* coors);
+    AddPedFn g_origAddPed = nullptr;
+    BYTE g_addPedTrampoline[24] = {};
+    bool g_addPedHooked = false;
+    uint64_t g_addPedCalls = 0;
+    uint64_t g_addPedOverridden = 0;
+
+    bool IsModelLoadedInStreaming(uint32_t modelId) {
+        if (modelId >= 200) return false;
+        uintptr_t baseArr = 0;
+        if (!SafeReadMemory(GTA3Engine::ADDR_STREAMING_INFO_PTR, baseArr) || baseArr == 0) {
+            return false;
+        }
+        uint8_t loadState = 0;
+        // CStreamingInfo size = 0x14, m_nLoadState offset = 0x08 (1 = LOADSTATE_LOADED)
+        if (!SafeReadMemory(baseArr + (modelId * 0x14u) + 0x08u, loadState)) {
+            return false;
+        }
+        return (loadState == 1);
+    }
+
+    void* __cdecl Hooked_AddPed(int pedType, uint32_t modelIndex, const float* coors) {
+        g_addPedCalls++;
+
+        // Only override ambient civilian spawns (4 = CIVMALE, 5 = CIVFEMALE)
+        if ((pedType == 4 || pedType == 5) && coors != nullptr) {
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            if (SafeReadMemory(reinterpret_cast<uintptr_t>(coors), x) &&
+                SafeReadMemory(reinterpret_cast<uintptr_t>(coors) + 4, y) &&
+                SafeReadMemory(reinterpret_cast<uintptr_t>(coors) + 8, z)) {
+                auto& core = LibertyLifeCore::Instance();
+                DistrictID dist = core.GetDistricts().GetDistrictID(x, y, z);
+                SchedulePhase phase = core.GetScheduler().GetCurrentPhase();
+
+                GhostPedestrian16 ghost{};
+                ghost.archetypeID = (pedType == 5) ? ARCHETYPE_CIVILIAN_FEMALE : ARCHETYPE_CIVILIAN_MALE;
+                int32_t scheduledModel = ArchetypeSpawner::ResolveScheduledModel(ghost, dist, phase);
+
+                if (scheduledModel > 0 && IsModelLoadedInStreaming(static_cast<uint32_t>(scheduledModel))) {
+                    modelIndex = static_cast<uint32_t>(scheduledModel);
+                    g_addPedOverridden++;
+                }
+            }
+        }
+
+        return g_origAddPed ? g_origAddPed(pedType, modelIndex, coors) : nullptr;
+    }
+
+    void InstallAddPedHook() {
+        if (g_addPedHooked) return;
+        ResolveGTA3VersionAddresses();
+        if (g_resolvedMaxPedsAddr == 0) return;
+
+        uintptr_t targetAddr = g_isVersion11 ? GTA3Engine::ADDR_ADD_PED_V11 : GTA3Engine::ADDR_ADD_PED_V10;
+        // Verify exact 7-byte prologue: 53 56 57 55 83 EC 58
+        BYTE pro[7] = {};
+        for (int i = 0; i < 7; ++i) {
+            if (!SafeReadMemory(targetAddr + i, pro[i])) return;
+        }
+        if (pro[0] != 0x53 || pro[1] != 0x56 || pro[2] != 0x57 || pro[3] != 0x55 || pro[4] != 0x83) {
+            return;
+        }
+
+        DWORD oldProt = 0;
+        VirtualProtect(g_addPedTrampoline, sizeof(g_addPedTrampoline), PAGE_EXECUTE_READWRITE, &oldProt);
+        std::memcpy(g_addPedTrampoline, reinterpret_cast<void*>(targetAddr), 7);
+        g_addPedTrampoline[7] = 0xE9;
+        int32_t jmpBackRel = static_cast<int32_t>((targetAddr + 7) - (reinterpret_cast<uintptr_t>(g_addPedTrampoline) + 12));
+        std::memcpy(&g_addPedTrampoline[8], &jmpBackRel, 4);
+        g_origAddPed = reinterpret_cast<AddPedFn>(static_cast<void*>(g_addPedTrampoline));
+
+        DWORD targetOldProt = 0;
+        if (VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 7, PAGE_EXECUTE_READWRITE, &targetOldProt)) {
+            BYTE patch[7] = { 0xE9, 0, 0, 0, 0, 0x90, 0x90 }; // JMP rel32 + 2 NOPs
+            int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&Hooked_AddPed) - (targetAddr + 5));
+            std::memcpy(&patch[1], &rel, 4);
+            std::memcpy(reinterpret_cast<void*>(targetAddr), patch, 7);
+            VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 7, targetOldProt, &targetOldProt);
+            g_addPedHooked = true;
+        }
+    }
 
     void __cdecl Hooked_RemovePed(void* pPed) {
         if (pPed) {
@@ -282,6 +365,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                 ApplyDynamicPopulationCap(targetLoad);
                 if (g_resolvedMaxPedsAddr != 0) {
                     InstallRemovePedHook();
+                    InstallAddPedHook();
                 }
             }
 
@@ -361,7 +445,9 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << "WatchdogRecycled : " << m_ghostPool.GetRecycledTimeoutCount()
                            << " | HubEntries: " << m_ghostPool.GetHubDespawnCount() << "\n"
                            << "CamPos           : (" << camX << ", " << camY << ", " << camZ << ")\n"
-                           << "Hooks            : RemovePed=" << (g_removePedHooked ? "HOOKED" : "PENDING")
+                           << "Hooks            : AddPed=" << (g_addPedHooked ? "HOOKED" : "PENDING")
+                           << " (Calls=" << g_addPedCalls << ", Overridden=" << g_addPedOverridden << ")"
+                           << " | RemovePed=" << (g_removePedHooked ? "HOOKED" : "PENDING")
                            << " | MaxPedsAddr=0x" << std::hex << g_resolvedMaxPedsAddr
                            << " | PedDensAddr=0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n"
                            << "WhiskerRaycasts  : TotalFired=" << rStats.totalFired

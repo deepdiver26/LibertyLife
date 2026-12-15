@@ -23,11 +23,16 @@ namespace GTA3Engine {
     // CPopulation
     constexpr uintptr_t ADDR_PED_DENS_V10     = 0x005FA56C;
     constexpr uintptr_t ADDR_MAX_PEDS_V10     = 0x005FA574;
+    constexpr uintptr_t ADDR_ADD_PED_V10      = 0x004F5280;
     constexpr uintptr_t ADDR_REMOVE_PED_V10   = 0x004F56F0;
 
     constexpr uintptr_t ADDR_PED_DENS_V11     = 0x005FA354;
     constexpr uintptr_t ADDR_MAX_PEDS_V11     = 0x005FA35C;
+    constexpr uintptr_t ADDR_ADD_PED_V11      = 0x004F5330;
     constexpr uintptr_t ADDR_REMOVE_PED_V11   = 0x004F57A0;
+
+    // CStreaming::ms_aInfoForModel pointer
+    constexpr uintptr_t ADDR_STREAMING_INFO_PTR = 0x0040A4AD;
 }
 
 class LibertyLifeCore {
