@@ -37,8 +37,72 @@ namespace {
     constexpr uintptr_t ADDR_MAX_PEDS_V11 = 0x005F5ED8;
     constexpr uintptr_t ADDR_PED_DENS_V10 = 0x005F601C;
     constexpr uintptr_t ADDR_PED_DENS_V11 = 0x005F5EEC;
+    constexpr uintptr_t ADDR_REMOVE_PED_V10 = 0x004F4FB0;
+    constexpr uintptr_t ADDR_REMOVE_PED_V11 = 0x004F50B0;
+
     uintptr_t g_resolvedMaxPedsAddr = 0;
     uintptr_t g_resolvedPedDensAddr = 0;
+
+    using RemovePedFn = void(__cdecl*)(void* pPed);
+    RemovePedFn g_origRemovePed = nullptr;
+    BYTE g_trampoline[16] = {};
+    bool g_removePedHooked = false;
+
+    void __cdecl Hooked_RemovePed(void* pPed) {
+        if (pPed) {
+            // CEntity -> CPlaceable::m_matrix.pos (offset 0x34 in GTA III)
+            float x = 0.0f, y = 0.0f;
+            uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
+            if (SafeReadMemory(base + 0x34, x) && SafeReadMemory(base + 0x38, y)) {
+                if (x >= -2048.0f && x <= 2048.0f && y >= -2048.0f && y <= 2048.0f) {
+                    auto& core = LibertyLifeCore::Instance();
+                    core.GetGhostPool().DespawnAndStore(
+                        x, y,
+                        ARCHETYPE_CIVILIAN_MALE,
+                        static_cast<uint8_t>(core.GetScheduler().GetCurrentPhase()),
+                        101
+                    );
+                }
+            }
+        }
+        if (g_origRemovePed) {
+            g_origRemovePed(pPed);
+        }
+    }
+
+    void InstallRemovePedHook() {
+        if (g_removePedHooked) return;
+
+        // Detect v1.1 or v1.0 RemovePed prologue
+        uintptr_t targetAddr = 0;
+        BYTE b11 = 0, b10 = 0;
+        if (SafeReadMemory(ADDR_REMOVE_PED_V11, b11) && (b11 == 0x56 || b11 == 0x53 || b11 == 0x55)) {
+            targetAddr = ADDR_REMOVE_PED_V11;
+        } else if (SafeReadMemory(ADDR_REMOVE_PED_V10, b10) && (b10 == 0x56 || b10 == 0x53 || b10 == 0x55)) {
+            targetAddr = ADDR_REMOVE_PED_V10;
+        }
+        if (targetAddr == 0) return;
+
+        // Build 5-byte trampoline + JMP back
+        DWORD oldProt = 0;
+        VirtualProtect(g_trampoline, sizeof(g_trampoline), PAGE_EXECUTE_READWRITE, &oldProt);
+        std::memcpy(g_trampoline, reinterpret_cast<void*>(targetAddr), 5);
+        g_trampoline[5] = 0xE9; // JMP rel32
+        int32_t jmpBackRel = static_cast<int32_t>((targetAddr + 5) - (reinterpret_cast<uintptr_t>(g_trampoline) + 10));
+        std::memcpy(&g_trampoline[6], &jmpBackRel, 4);
+        g_origRemovePed = reinterpret_cast<RemovePedFn>(static_cast<void*>(g_trampoline));
+
+        // Write 5-byte E9 JMP detour at targetAddr
+        DWORD targetOldProt = 0;
+        if (VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, PAGE_EXECUTE_READWRITE, &targetOldProt)) {
+            BYTE patch[5] = { 0xE9, 0, 0, 0, 0 };
+            int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&Hooked_RemovePed) - (targetAddr + 5));
+            std::memcpy(&patch[1], &rel, 4);
+            std::memcpy(reinterpret_cast<void*>(targetAddr), patch, 5);
+            VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, targetOldProt, &targetOldProt);
+            g_removePedHooked = true;
+        }
+    }
 
     void ApplyDynamicPopulationCap(uint32_t targetLoad) {
         if (g_resolvedMaxPedsAddr == 0) {
@@ -131,6 +195,9 @@ void LibertyLifeCore::SyncLiveGameState() {
                 m_currentStreetName = streetName;
                 m_currentTargetStreetLoad = targetLoad;
                 ApplyDynamicPopulationCap(targetLoad);
+                if (g_resolvedMaxPedsAddr != 0) {
+                    InstallRemovePedHook();
+                }
             }
 
             // Reconstitute nearby ghost pedestrians up to the dynamic street quota
