@@ -281,10 +281,12 @@ void LibertyLifeCore::SyncLiveGameState() {
             size_t reconstitutedThisTick = m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
             m_ghostPool.EvaluateWhiskerRaycasts();
 
-            // Periodic live status log + mega debug log (~every 2 seconds at 10 Hz)
+            // Periodic live status log (~every 2 seconds at 10 Hz)
             static uint32_t s_logCounter = 0;
             static std::string s_cachedMission = ReadLatestSavedMissionInfo();
-            if ((++s_logCounter % 20) == 1) {
+            static bool s_debugCapReached = false;
+            ++s_logCounter;
+            if ((s_logCounter % 20) == 1) {
                 if ((s_logCounter % 100) == 1) {
                     s_cachedMission = ReadLatestSavedMissionInfo();
                 }
@@ -316,70 +318,99 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << "2D_Tracked       : " << m_ghostPool.GetTracked2DCount() << " / " << m_config.island2DBudget << "\n"
                            << "CitizenClasses   : Working=" << m_ghostPool.GetWorkingClassCount()
                            << " (65%) | Standby=" << m_ghostPool.GetStandbyClassCount() << " (35%)\n"
-                           << "WhiskerRaycasts  : TotalFired=" << rStats.totalFired
-                           << " | LeftClr=" << rStats.leftWhiskerClear
-                           << " | RightClr=" << rStats.rightWhiskerClear
-                           << " | Yield=" << rStats.bothBlockedYield << "\n"
                            << "WatchdogRecycled : " << m_ghostPool.GetRecycledTimeoutCount()
-                           << " | HubEntries: " << m_ghostPool.GetHubDespawnCount()
-                           << " | RemovePedCap: " << rStats.removePedCaptured << "\n"
+                           << " | HubEntries: " << m_ghostPool.GetHubDespawnCount() << "\n"
                            << "CamPos           : (" << camX << ", " << camY << ", " << camZ << ")\n"
                            << "Hooks            : RemovePed=" << (g_removePedHooked ? "HOOKED" : "PENDING")
                            << " | MaxPedsAddr=0x" << std::hex << g_resolvedMaxPedsAddr
-                           << " | PedDensAddr=0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n";
+                           << " | PedDensAddr=0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n"
+                           << "WhiskerRaycasts  : TotalFired=" << rStats.totalFired
+                           << " | LeftClr=" << rStats.leftWhiskerClear
+                           << " | RightClr=" << rStats.rightWhiskerClear
+                           << " | Yield=" << rStats.bothBlockedYield
+                           << " | RemovePedCap=" << rStats.removePedCaptured << "\n";
                 }
+            }
 
-                if (m_config.verboseDebugLog) {
-                    namespace fs = std::filesystem;
+            // Full 10 Hz mega debug log up to 1 GB (1,073,741,824 bytes)
+            if (m_config.verboseDebugLog && !s_debugCapReached) {
+                constexpr uint64_t ONE_GB_BYTES = 1073741824ULL;
+                static std::ofstream s_dbg("LibertyLife_Debug.log", std::ios::app);
+                static uint64_t s_writtenBytes = []() -> uint64_t {
                     std::error_code ec;
-                    if (fs::exists("LibertyLife_Debug.log", ec) && fs::file_size("LibertyLife_Debug.log", ec) > (8 * 1024 * 1024)) {
-                        fs::rename("LibertyLife_Debug.log", "LibertyLife_Debug.prev.log", ec);
+                    auto sz = std::filesystem::file_size("LibertyLife_Debug.log", ec);
+                    return ec ? 0ULL : static_cast<uint64_t>(sz);
+                }();
+
+                if (s_writtenBytes >= ONE_GB_BYTES) {
+                    if (s_dbg.is_open()) {
+                        s_dbg << "\n[LIBERTYLIFE_DEBUG_CAP_REACHED] 1 GB threshold crossed (" << s_writtenBytes << " bytes). Stopping debug append.\n";
+                        s_dbg.flush();
+                        s_dbg.close();
+                    }
+                    s_debugCapReached = true;
+                } else if (s_dbg.is_open()) {
+                    const auto& rStats = m_ghostPool.GetRaycastStats();
+                    std::ostringstream chunk;
+                    chunk << "\n================================================================================\n"
+                          << "[TICK #" << s_logCounter << "] " << GetRealTimestampStr()
+                          << " | GameTime: " << m_scheduler.GetDayName() << " "
+                          << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetHour()) << ":"
+                          << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetMinute())
+                          << " | Phase: " << m_scheduler.GetPhaseName() << "\n"
+                          << "Location: Island=" << GetIslandName(m_activeIsland)
+                          << " | District=" << districtName
+                          << " | Street=" << m_currentStreetName
+                          << " | TargetLoad=" << m_currentTargetStreetLoad
+                          << " | CamPos=(" << std::fixed << std::setprecision(2) << camX << ", " << camY << ", " << camZ << ")\n"
+                          << "Bubble: 3D=" << m_ghostPool.GetReconstitutedCount() << "/" << m_config.island3DBudget
+                          << " (+" << reconstitutedThisTick << " in / -" << deallocatedThisTick << " out)"
+                          << " | 2D=" << m_ghostPool.GetTracked2DCount() << "/" << m_config.island2DBudget << "\n"
+                          << "Raycasts (+-30 deg Whiskers): TotalFired=" << rStats.totalFired
+                          << " | LastTick=" << rStats.firedLastTick
+                          << " | LeftClear=" << rStats.leftWhiskerClear
+                          << " | RightClear=" << rStats.rightWhiskerClear
+                          << " | BothBlockedYield=" << rStats.bothBlockedYield << "\n"
+                          << "Hooks & Watchdog: RemovePedCaptured=" << rStats.removePedCaptured
+                          << " | WatchdogRecycled=" << m_ghostPool.GetRecycledTimeoutCount()
+                          << " | HubEntries=" << m_ghostPool.GetHubDespawnCount() << "\n"
+                          << "[FOOTPATH STRETCH BREAKDOWN]\n";
+
+                    auto stretches = m_ghostPool.GetStretchBreakdown(m_districtManager.GetDefaultWaypoints());
+                    for (const auto& st : stretches) {
+                        chunk << "  Stretch -> Node " << std::setw(3) << st.targetNodeID
+                              << " (D#" << static_cast<int>(st.districtId) << " @" << std::setprecision(1) << st.nodeX << "," << st.nodeY << ")"
+                              << " | Total=" << st.totalPeds << " (3D=" << st.count3D << ", 2D=" << st.count2D << ")"
+                              << " | W=" << st.workingCount << "/S=" << st.standbyCount
+                              << " | z=" << st.avgTimeoutSec << "s\n";
                     }
 
-                    std::ofstream dbg("LibertyLife_Debug.log", std::ios::app);
-                    if (dbg.is_open()) {
-                        dbg << "\n================================================================================\n"
-                            << "[MEGA DEBUG SNAPSHOT] " << ts
-                            << " | GameTime: " << m_scheduler.GetDayName() << " "
-                            << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetHour()) << ":"
-                            << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetMinute())
-                            << " | Phase: " << m_scheduler.GetPhaseName() << "\n"
-                            << "Location: Island=" << GetIslandName(m_activeIsland)
-                            << " | District=" << districtName
-                            << " | Street=" << m_currentStreetName
-                            << " | CamPos=(" << camX << ", " << camY << ", " << camZ << ")\n"
-                            << "Bubble: 3D=" << m_ghostPool.GetReconstitutedCount() << "/" << m_config.island3DBudget
-                            << " (+" << reconstitutedThisTick << " in / -" << deallocatedThisTick << " out)"
-                            << " | 2D=" << m_ghostPool.GetTracked2DCount() << "/" << m_config.island2DBudget << "\n"
-                            << "Raycasts (+-30 deg Whiskers): TotalFired=" << rStats.totalFired
-                            << " | LastTick=" << rStats.firedLastTick
-                            << " | LeftClear=" << rStats.leftWhiskerClear
-                            << " | RightClear=" << rStats.rightWhiskerClear
-                            << " | BothBlockedYield=" << rStats.bothBlockedYield << "\n"
-                            << "Hooks & Watchdog: RemovePedCaptured=" << rStats.removePedCaptured
-                            << " | WatchdogRecycled=" << m_ghostPool.GetRecycledTimeoutCount()
-                            << " | HubEntries=" << m_ghostPool.GetHubDespawnCount() << "\n"
-                            << "\n[FOOTPATH STRETCH BREAKDOWN]\n";
+                    chunk << "[FULL PED POOL TRACE (" << m_ghostPool.GetActiveCount() << " active)]\n";
+                    for (size_t i = 0; i < m_ghostPool.GetActiveCount(); ++i) {
+                        const GhostPedestrian16* p = m_ghostPool.GetPed(i);
+                        if (!p || !(p->transitFlags & TRANSIT_ACTIVE)) continue;
+                        chunk << "  Ped#" << i
+                              << " [" << ((p->transitFlags & TRANSIT_WORKING_CLASS) ? "WORK" : "STBY")
+                              << "|" << ((p->transitFlags & TRANSIT_RECONSTITUTED) ? "3D" : "2D") << "]"
+                              << " pos=(" << std::setprecision(1) << DecompressCoord(p->currentX) << "," << DecompressCoord(p->currentY) << ")"
+                              << " -> Node " << p->targetNodeID
+                              << " arch=" << static_cast<int>(p->archetypeID)
+                              << " dep=" << p->departureTime << "s z=" << p->stretchTimeoutSec << "s\n";
+                    }
 
-                        auto stretches = m_ghostPool.GetStretchBreakdown(m_districtManager.GetDefaultWaypoints());
-                        for (const auto& st : stretches) {
-                            dbg << "  Stretch -> Node " << std::setw(3) << st.targetNodeID
-                                << " (District #" << static_cast<int>(st.districtId)
-                                << " @ " << std::fixed << std::setprecision(1) << st.nodeX << "," << st.nodeY << ")"
-                                << " | Total=" << std::setw(3) << st.totalPeds
-                                << " (3D=" << st.count3D << ", 2D=" << st.count2D << ")"
-                                << " | Work=" << st.workingCount << " / Standby=" << st.standbyCount
-                                << " | TimeoutZ=" << st.avgTimeoutSec << "s\n";
+                    auto events = m_ghostPool.DrainDebugEvents();
+                    if (!events.empty()) {
+                        chunk << "[EVENTS (" << events.size() << ")]\n";
+                        for (const auto& ev : events) {
+                            chunk << "  " << ev << "\n";
                         }
+                    }
 
-                        auto events = m_ghostPool.DrainDebugEvents();
-                        if (!events.empty()) {
-                            dbg << "\n[RECENT SIMULATION EVENTS (" << events.size() << ")]\n";
-                            for (const auto& ev : events) {
-                                dbg << "  " << ev << "\n";
-                            }
-                        }
-                        dbg << "================================================================================\n";
+                    std::string outStr = chunk.str();
+                    s_dbg.write(outStr.data(), static_cast<std::streamsize>(outStr.size()));
+                    s_writtenBytes += outStr.size();
+                    if ((s_logCounter % 10) == 0) {
+                        s_dbg.flush();
                     }
                 }
             }
