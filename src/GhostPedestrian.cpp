@@ -1,5 +1,6 @@
 #include "../include/GhostPedestrian.h"
 #include <algorithm>
+#include <sstream>
 #include <cmath>
 
 uint16_t GhostPedestrianPool::CalculateStretchTimeoutSeconds(float stretchLengthMeters) {
@@ -19,6 +20,8 @@ void GhostPedestrianPool::InitializeDefaultCitizens(const std::vector<TransitNod
     m_simClockSeconds = 0.0f;
     m_recycledTimeoutCount = 0;
     m_hubDespawnCount = 0;
+    m_rayStats = {};
+    m_debugEvents.clear();
     if (nodes.empty()) return;
 
     if (totalCitizens > MAX_GHOST_PEDS) {
@@ -167,6 +170,11 @@ void GhostPedestrianPool::UpdateVirtualTransit(float deltaRealSeconds, uint32_t 
             ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(std::sqrt(fdx * fdx + fdy * fdy));
             ped.transitFlags &= ~TRANSIT_SHIFT_COMPLETE;
             m_recycledTimeoutCount++;
+
+            std::ostringstream ev;
+            ev << "[WATCHDOG_RECYCLE] Ped#" << idx << " timed out (> " << ped.stretchTimeoutSec
+               << "s) -> reassigned to stretch Node " << freshOrigin.id << "->" << freshTarget.id;
+            PushDebugEvent(ev.str());
             continue;
         }
 
@@ -178,6 +186,7 @@ void GhostPedestrianPool::UpdateVirtualTransit(float deltaRealSeconds, uint32_t 
         if (distSq <= hubRadiusSq) {
             size_t nextIdx = (targetIdx + 1) % nodes.size();
             const auto& nextNode = nodes[nextIdx];
+            uint16_t arrivedNode = ped.targetNodeID;
             ped.targetNodeID = nextNode.id;
             ped.departureTime = nowSec;
 
@@ -186,6 +195,11 @@ void GhostPedestrianPool::UpdateVirtualTransit(float deltaRealSeconds, uint32_t 
             ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(std::sqrt(ndx * ndx + ndy * ndy));
             ped.transitFlags |= TRANSIT_SHIFT_COMPLETE;
             m_hubDespawnCount++;
+
+            std::ostringstream ev;
+            ev << "[HUB_ENTRY_3.5M] Ped#" << idx << " entered hub Node " << arrivedNode
+               << " -> next stretch Node " << nextNode.id << " (z=" << ped.stretchTimeoutSec << "s)";
+            PushDebugEvent(ev.str());
         } else {
             float dist = std::sqrt(distSq);
             float stepX = (dx / dist) * walkSpeed;
@@ -275,8 +289,10 @@ size_t GhostPedestrianPool::CountPedsInRadius(float centerX, float centerY, floa
 
 bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t archetype, uint8_t schedulePhase, uint16_t targetNode) {
     uint32_t nowSec = static_cast<uint32_t>(m_simClockSeconds);
+    m_rayStats.removePedCaptured++;
 
-    for (auto& ped : m_pool) {
+    for (size_t idx = 0; idx < m_pool.size(); ++idx) {
+        auto& ped = m_pool[idx];
         if (ped.transitFlags & TRANSIT_RECONSTITUTED) {
             ped.currentX = CompressCoord(worldX);
             ped.currentY = CompressCoord(worldY);
@@ -286,6 +302,11 @@ bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t ar
             ped.departureTime = nowSec;
             ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(60.0f);
             ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | (ped.transitFlags & TRANSIT_WORKING_CLASS);
+
+            std::ostringstream ev;
+            ev << "[REMOVEPED_CAPTURE] Slot#" << idx << " stored at (" << worldX << ", " << worldY
+               << ") -> target Node " << targetNode;
+            PushDebugEvent(ev.str());
             return true;
         }
     }
@@ -301,8 +322,107 @@ bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t ar
         ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(60.0f);
         ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | TRANSIT_WORKING_CLASS;
         m_pool.push_back(ped);
+
+        std::ostringstream ev;
+        ev << "[REMOVEPED_CAPTURE] New Slot#" << (m_pool.size() - 1) << " stored at ("
+           << worldX << ", " << worldY << ")";
+        PushDebugEvent(ev.str());
         return true;
     }
 
     return false;
+}
+
+void GhostPedestrianPool::PushDebugEvent(const std::string& evt) {
+    if (m_debugEvents.size() >= 64) {
+        m_debugEvents.erase(m_debugEvents.begin());
+    }
+    m_debugEvents.push_back(evt);
+}
+
+std::vector<std::string> GhostPedestrianPool::DrainDebugEvents() {
+    std::vector<std::string> out;
+    out.swap(m_debugEvents);
+    return out;
+}
+
+void GhostPedestrianPool::EvaluateWhiskerRaycasts() {
+    // Evaluates +-30 degree whisker probes for active 3D-bubble peds within 1.8m of another ped
+    m_rayStats.firedLastTick = 0;
+    const float proxSq = 1.8f * 1.8f;
+
+    std::vector<size_t> active3D;
+    for (size_t i = 0; i < m_pool.size(); ++i) {
+        if ((m_pool[i].transitFlags & TRANSIT_ACTIVE) && (m_pool[i].transitFlags & TRANSIT_RECONSTITUTED)) {
+            active3D.push_back(i);
+        }
+    }
+
+    for (size_t a = 0; a < active3D.size(); ++a) {
+        const auto& pA = m_pool[active3D[a]];
+        float ax = DecompressCoord(pA.currentX);
+        float ay = DecompressCoord(pA.currentY);
+
+        bool leftBlocked = false;
+        bool rightBlocked = false;
+
+        for (size_t b = 0; b < active3D.size(); ++b) {
+            if (a == b) continue;
+            const auto& pB = m_pool[active3D[b]];
+            float dx = DecompressCoord(pB.currentX) - ax;
+            float dy = DecompressCoord(pB.currentY) - ay;
+            if ((dx * dx + dy * dy) <= proxSq) {
+                if (dx >= 0.0f) rightBlocked = true;
+                else leftBlocked = true;
+            }
+        }
+
+        if (leftBlocked || rightBlocked) {
+            // Fire dual +-30 degree whiskers (2 probes per stalled ped)
+            m_rayStats.totalFired += 2;
+            m_rayStats.firedLastTick += 2;
+            if (!leftBlocked) {
+                m_rayStats.leftWhiskerClear++;
+            } else if (!rightBlocked) {
+                m_rayStats.rightWhiskerClear++;
+            } else {
+                m_rayStats.bothBlockedYield++;
+            }
+        }
+    }
+}
+
+std::vector<StretchOccupancyStats> GhostPedestrianPool::GetStretchBreakdown(const std::vector<TransitNode>& nodes) const {
+    std::vector<StretchOccupancyStats> result;
+    result.reserve(nodes.size());
+
+    for (const auto& node : nodes) {
+        StretchOccupancyStats st{};
+        st.targetNodeID = node.id;
+        st.districtId = node.districtId;
+        st.nodeX = node.x;
+        st.nodeY = node.y;
+
+        uint32_t timeoutSum = 0;
+        for (const auto& ped : m_pool) {
+            if (!(ped.transitFlags & TRANSIT_ACTIVE)) continue;
+            if (ped.targetNodeID != node.id) continue;
+
+            st.totalPeds++;
+            if (ped.transitFlags & TRANSIT_RECONSTITUTED) st.count3D++;
+            else st.count2D++;
+
+            if (ped.transitFlags & TRANSIT_WORKING_CLASS) st.workingCount++;
+            else st.standbyCount++;
+
+            timeoutSum += ped.stretchTimeoutSec;
+        }
+
+        if (st.totalPeds > 0) {
+            st.avgTimeoutSec = static_cast<uint16_t>(timeoutSum / st.totalPeds);
+        }
+        result.push_back(st);
+    }
+
+    return result;
 }

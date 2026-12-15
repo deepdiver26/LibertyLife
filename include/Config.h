@@ -20,6 +20,7 @@ struct LibertyLifeConfig {
     uint32_t popularStreetTargetLoad = 100;// 100 people per popular/open avenue
     uint32_t standardRoadTargetLoad  = 35; // 35 people for normal streets
     uint32_t secludedAlleyTargetLoad = 10; // 10 people for backalleys
+    bool     verboseDebugLog = true;       // Temporary mega-log (LibertyLife_Debug.log) for bug hunting
 };
 
 class ConfigManager {

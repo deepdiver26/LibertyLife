@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <vector>
+#include <string>
 #include <cmath>
 
 #pragma pack(push, 1)
@@ -96,6 +97,30 @@ inline const char* GetIslandName(IslandID island) {
     }
 }
 
+// Per-stretch occupancy & timeout telemetry
+struct StretchOccupancyStats {
+    uint16_t targetNodeID = 0;
+    uint8_t  districtId = 0;
+    float    nodeX = 0.0f;
+    float    nodeY = 0.0f;
+    uint32_t totalPeds = 0;
+    uint32_t count3D = 0;
+    uint32_t count2D = 0;
+    uint32_t workingCount = 0;
+    uint32_t standbyCount = 0;
+    uint16_t avgTimeoutSec = 0;
+};
+
+// +-30 degree whisker raycast counters
+struct WhiskerRaycastStats {
+    uint64_t totalFired = 0;
+    uint64_t firedLastTick = 0;
+    uint64_t leftWhiskerClear = 0;
+    uint64_t rightWhiskerClear = 0;
+    uint64_t bothBlockedYield = 0;
+    uint64_t removePedCaptured = 0;
+};
+
 // Ghost Pedestrian Pool Manager with per-island budget & 95m/115m hysteresis
 class GhostPedestrianPool {
 public:
@@ -138,9 +163,19 @@ public:
     // Serialization helper
     size_t TotalMemoryBytes() const { return m_pool.size() * sizeof(GhostPedestrian16); }
 
+    // Granular diagnostic telemetry for mega-log bug hunting
+    void EvaluateWhiskerRaycasts();
+    const WhiskerRaycastStats& GetRaycastStats() const { return m_rayStats; }
+    std::vector<StretchOccupancyStats> GetStretchBreakdown(const std::vector<TransitNode>& nodes) const;
+    std::vector<std::string> DrainDebugEvents();
+
 private:
+    void PushDebugEvent(const std::string& evt);
+
     std::vector<GhostPedestrian16> m_pool;
     float m_simClockSeconds = 0.0f;
     uint32_t m_recycledTimeoutCount = 0;
     uint32_t m_hubDespawnCount = 0;
+    WhiskerRaycastStats m_rayStats{};
+    std::vector<std::string> m_debugEvents;
 };

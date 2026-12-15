@@ -133,7 +133,6 @@ namespace {
 
     void __cdecl Hooked_RemovePed(void* pPed) {
         if (pPed) {
-            // CEntity -> CPlaceable::m_matrix.pos (offset 0x34 in GTA III)
             float x = 0.0f, y = 0.0f;
             uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
             if (SafeReadMemory(base + 0x34, x) && SafeReadMemory(base + 0x38, y)) {
@@ -164,16 +163,14 @@ namespace {
             return;
         }
 
-        // Build 5-byte trampoline + JMP back
         DWORD oldProt = 0;
         VirtualProtect(g_trampoline, sizeof(g_trampoline), PAGE_EXECUTE_READWRITE, &oldProt);
         std::memcpy(g_trampoline, reinterpret_cast<void*>(targetAddr), 5);
-        g_trampoline[5] = 0xE9; // JMP rel32
+        g_trampoline[5] = 0xE9;
         int32_t jmpBackRel = static_cast<int32_t>((targetAddr + 5) - (reinterpret_cast<uintptr_t>(g_trampoline) + 10));
         std::memcpy(&g_trampoline[6], &jmpBackRel, 4);
         g_origRemovePed = reinterpret_cast<RemovePedFn>(static_cast<void*>(g_trampoline));
 
-        // Write 5-byte E9 JMP detour at targetAddr
         DWORD targetOldProt = 0;
         if (VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, PAGE_EXECUTE_READWRITE, &targetOldProt)) {
             BYTE patch[5] = { 0xE9, 0, 0, 0, 0 };
@@ -213,11 +210,9 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
     if (m_initialized) return true;
     m_hModule = hModule;
 
-    // 1. Initialize districts, corridors, and street volumes
     m_districtManager.InitializeDefaultDistricts();
     m_districtManager.InitializeStreetCorridors();
 
-    // 2. Initialize ghost pedestrian pool with per-island budget (200 3D + 600 2D = 800)
     size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
     size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
     m_ghostPool.InitializeDefaultCitizens(m_districtManager.GetDefaultWaypoints(), citizensToSeed);
@@ -256,7 +251,6 @@ void LibertyLifeCore::SyncLiveGameState() {
     if (SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, camX) &&
         SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, camY) &&
         SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Z, camZ)) {
-        // Sanity check world bounds
         if (camX >= -3000.0f && camX <= 3000.0f && camY >= -3000.0f && camY <= 3000.0f) {
             const AABB3D* district = m_districtManager.FindDistrictByPoint(camX, camY, camZ);
             const StreetCorridor* street = m_districtManager.FindStreetByPoint(camX, camY, camZ);
@@ -281,24 +275,28 @@ void LibertyLifeCore::SyncLiveGameState() {
 
             m_activeIsland = DetectActiveIsland(camX, camY);
 
-            // 95m / 115m Hysteresis bubble maintenance + 10 Hz reconstitution
-            m_ghostPool.DeallocateBeyondHysteresis(camX, camY);
+            // 95m / 115m Hysteresis bubble maintenance + 10 Hz reconstitution + whisker evaluation
+            size_t deallocatedThisTick = m_ghostPool.DeallocateBeyondHysteresis(camX, camY);
             std::vector<GhostPedestrian16> pedsToSpawn;
-            m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
+            size_t reconstitutedThisTick = m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
+            m_ghostPool.EvaluateWhiskerRaycasts();
 
-            // Periodic live status log (~every 2 seconds at 10 Hz)
+            // Periodic live status log + mega debug log (~every 2 seconds at 10 Hz)
             static uint32_t s_logCounter = 0;
             static std::string s_cachedMission = ReadLatestSavedMissionInfo();
             if ((++s_logCounter % 20) == 1) {
                 if ((s_logCounter % 100) == 1) {
                     s_cachedMission = ReadLatestSavedMissionInfo();
                 }
+                const auto& rStats = m_ghostPool.GetRaycastStats();
+                std::string ts = GetRealTimestampStr();
+
                 std::ofstream status("LibertyLife_Status.log", std::ios::trunc);
                 if (status.is_open()) {
                     status << "====================================================================\n"
                            << "  LIBERTYLIFE LIVE SIMULATION & GAME TELEMETRY\n"
                            << "====================================================================\n"
-                           << "Timestamp        : " << GetRealTimestampStr() << "\n"
+                           << "Timestamp        : " << ts << "\n"
                            << "GameDay & Time   : " << m_scheduler.GetDayName() << " "
                            << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetHour()) << ":"
                            << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetMinute())
@@ -318,12 +316,71 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << "2D_Tracked       : " << m_ghostPool.GetTracked2DCount() << " / " << m_config.island2DBudget << "\n"
                            << "CitizenClasses   : Working=" << m_ghostPool.GetWorkingClassCount()
                            << " (65%) | Standby=" << m_ghostPool.GetStandbyClassCount() << " (35%)\n"
+                           << "WhiskerRaycasts  : TotalFired=" << rStats.totalFired
+                           << " | LeftClr=" << rStats.leftWhiskerClear
+                           << " | RightClr=" << rStats.rightWhiskerClear
+                           << " | Yield=" << rStats.bothBlockedYield << "\n"
                            << "WatchdogRecycled : " << m_ghostPool.GetRecycledTimeoutCount()
-                           << " | HubEntries: " << m_ghostPool.GetHubDespawnCount() << "\n"
+                           << " | HubEntries: " << m_ghostPool.GetHubDespawnCount()
+                           << " | RemovePedCap: " << rStats.removePedCaptured << "\n"
                            << "CamPos           : (" << camX << ", " << camY << ", " << camZ << ")\n"
                            << "Hooks            : RemovePed=" << (g_removePedHooked ? "HOOKED" : "PENDING")
                            << " | MaxPedsAddr=0x" << std::hex << g_resolvedMaxPedsAddr
-                           << " | PedDensAddr=0x" << g_resolvedPedDensAddr << std::dec << "\n";
+                           << " | PedDensAddr=0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n";
+                }
+
+                if (m_config.verboseDebugLog) {
+                    namespace fs = std::filesystem;
+                    std::error_code ec;
+                    if (fs::exists("LibertyLife_Debug.log", ec) && fs::file_size("LibertyLife_Debug.log", ec) > (8 * 1024 * 1024)) {
+                        fs::rename("LibertyLife_Debug.log", "LibertyLife_Debug.prev.log", ec);
+                    }
+
+                    std::ofstream dbg("LibertyLife_Debug.log", std::ios::app);
+                    if (dbg.is_open()) {
+                        dbg << "\n================================================================================\n"
+                            << "[MEGA DEBUG SNAPSHOT] " << ts
+                            << " | GameTime: " << m_scheduler.GetDayName() << " "
+                            << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetHour()) << ":"
+                            << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetMinute())
+                            << " | Phase: " << m_scheduler.GetPhaseName() << "\n"
+                            << "Location: Island=" << GetIslandName(m_activeIsland)
+                            << " | District=" << districtName
+                            << " | Street=" << m_currentStreetName
+                            << " | CamPos=(" << camX << ", " << camY << ", " << camZ << ")\n"
+                            << "Bubble: 3D=" << m_ghostPool.GetReconstitutedCount() << "/" << m_config.island3DBudget
+                            << " (+" << reconstitutedThisTick << " in / -" << deallocatedThisTick << " out)"
+                            << " | 2D=" << m_ghostPool.GetTracked2DCount() << "/" << m_config.island2DBudget << "\n"
+                            << "Raycasts (+-30 deg Whiskers): TotalFired=" << rStats.totalFired
+                            << " | LastTick=" << rStats.firedLastTick
+                            << " | LeftClear=" << rStats.leftWhiskerClear
+                            << " | RightClear=" << rStats.rightWhiskerClear
+                            << " | BothBlockedYield=" << rStats.bothBlockedYield << "\n"
+                            << "Hooks & Watchdog: RemovePedCaptured=" << rStats.removePedCaptured
+                            << " | WatchdogRecycled=" << m_ghostPool.GetRecycledTimeoutCount()
+                            << " | HubEntries=" << m_ghostPool.GetHubDespawnCount() << "\n"
+                            << "\n[FOOTPATH STRETCH BREAKDOWN]\n";
+
+                        auto stretches = m_ghostPool.GetStretchBreakdown(m_districtManager.GetDefaultWaypoints());
+                        for (const auto& st : stretches) {
+                            dbg << "  Stretch -> Node " << std::setw(3) << st.targetNodeID
+                                << " (District #" << static_cast<int>(st.districtId)
+                                << " @ " << std::fixed << std::setprecision(1) << st.nodeX << "," << st.nodeY << ")"
+                                << " | Total=" << std::setw(3) << st.totalPeds
+                                << " (3D=" << st.count3D << ", 2D=" << st.count2D << ")"
+                                << " | Work=" << st.workingCount << " / Standby=" << st.standbyCount
+                                << " | TimeoutZ=" << st.avgTimeoutSec << "s\n";
+                        }
+
+                        auto events = m_ghostPool.DrainDebugEvents();
+                        if (!events.empty()) {
+                            dbg << "\n[RECENT SIMULATION EVENTS (" << events.size() << ")]\n";
+                            for (const auto& ev : events) {
+                                dbg << "  " << ev << "\n";
+                            }
+                        }
+                        dbg << "================================================================================\n";
+                    }
                 }
             }
         }
@@ -335,20 +392,15 @@ void LibertyLifeCore::OnEngineTick(float deltaSeconds) {
 
     TelemetryHUD::Instance().PollToggleKey();
 
-    // 1. Advance the Modulo-7 temporal scheduler
     m_scheduler.Update(deltaSeconds);
-
-    // 2. Sync with live GTA III memory (clock + camera + street load)
     SyncLiveGameState();
 
-    // 3. Advance off-screen virtual transit
     m_ghostPool.UpdateVirtualTransit(
         deltaSeconds,
         m_scheduler.GetTotalInGameMinutes(),
         m_districtManager.GetDefaultWaypoints()
     );
 
-    // 4. Check for fixed lottery evaluation interval
     if (m_scheduler.CheckLotteryTrigger(m_config.cPedTurnLNPCLott)) {
         ExecuteLotteryTick();
     }

@@ -438,6 +438,37 @@ void Test_Phase1_IslandBudget_Hysteresis_Timeout() {
     TEST_ASSERT(tPool.GetRecycledTimeoutCount() > 0, "Per-stretch timeout z watchdog recycled stuck off-screen NPCs");
 }
 
+void Test_VerboseDebug_RaycastsAndStretchBreakdown() {
+    std::cout << "\n=== [TEST 12] Granular Whisker Raycast Counters & Footpath Stretch Breakdown ===\n";
+
+    std::vector<TransitNode> nodes = {
+        { 101, 100.0f, 100.0f, 15.0f, DISTRICT_PORTLAND_HARBOR },
+        { 102, 140.0f, 100.0f, 15.0f, DISTRICT_PORTLAND_HARBOR }
+    };
+    GhostPedestrianPool pool;
+    pool.InitializeDefaultCitizens(nodes, 10);
+
+    // Place 2 peds within 1.0m of each other inside 95m bubble to trigger +-30 deg whisker probes
+    auto* p0 = pool.GetPed(0);
+    auto* p1 = pool.GetPed(1);
+    p0->currentX = CompressCoord(100.0f);
+    p0->currentY = CompressCoord(100.0f);
+    p1->currentX = CompressCoord(100.8f);
+    p1->currentY = CompressCoord(100.0f);
+
+    std::vector<GhostPedestrian16> spawned;
+    pool.CheckReconstitution(100.0f, 100.0f, 200, spawned);
+    pool.EvaluateWhiskerRaycasts();
+
+    const auto& stats = pool.GetRaycastStats();
+    TEST_ASSERT(stats.totalFired >= 4, "Whisker raycasts fired (+30 and -30 deg) for close 3D peds");
+
+    auto stretches = pool.GetStretchBreakdown(nodes);
+    uint32_t sumPeds = 0;
+    for (const auto& st : stretches) sumPeds += st.totalPeds;
+    TEST_ASSERT(stretches.size() == 2 && sumPeds == 10, "Footpath stretch breakdown accurately accounts for all 10 peds");
+}
+
 int main() {
     std::cout << "====================================================================\n";
     std::cout << "  LibertyLife & OverDrive Runtime Subsystem Test Harness\n";
@@ -455,6 +486,7 @@ int main() {
     Test_PE_LAA_BitFlag();
     Test_Milestones_HUD_Archetype_Waiver();
     Test_Phase1_IslandBudget_Hysteresis_Timeout();
+    Test_VerboseDebug_RaycastsAndStretchBreakdown();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("

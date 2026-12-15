@@ -88,6 +88,8 @@ bool ConfigManager::LoadConfig(const std::wstring& filePath, LibertyLifeConfig& 
             try {
                 outConfig.island2DBudget = static_cast<uint32_t>(std::stoul(val));
             } catch (...) {}
+        } else if (key == "VerboseDebugLog") {
+            outConfig.verboseDebugLog = (val == "1" || val == "true" || val == "True");
         }
     }
 
@@ -149,7 +151,10 @@ bool ConfigManager::SaveConfig(const std::wstring& filePath, const LibertyLifeCo
     file << "BackupDirectory = " << config.backupDirectory << "\n\n";
 
     file << "; LogFilePath: Output path for forensic diagnostic traces.\n";
-    file << "LogFilePath = " << config.logFilePath << "\n";
+    file << "LogFilePath = " << config.logFilePath << "\n\n";
+
+    file << "; VerboseDebugLog: Write detailed per-stretch & raycast diagnostics (LibertyLife_Debug.log).\n";
+    file << "VerboseDebugLog = " << (config.verboseDebugLog ? "1" : "0") << "\n";
 
     return true;
 }
