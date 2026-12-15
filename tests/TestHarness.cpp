@@ -484,14 +484,20 @@ void Test_ProcessTelemetry_MemoryAndGraph() {
     TEST_ASSERT(fs::exists("LibertyLife_Process.log"), "LibertyLife_Process.log generated with start/end & RAM samples");
     TEST_ASSERT(fs::exists("LibertyLife_Telemetry_Graph.html"), "LibertyLife_Telemetry_Graph.html SVG graph generated");
 
-    std::ifstream procLog("LibertyLife_Process.log");
-    std::string procStr((std::istreambuf_iterator<char>(procLog)), std::istreambuf_iterator<char>());
+    std::string procStr;
+    {
+        std::ifstream procLog("LibertyLife_Process.log");
+        procStr.assign((std::istreambuf_iterator<char>(procLog)), std::istreambuf_iterator<char>());
+    }
     TEST_ASSERT(procStr.find("[EXECUTABLE SESSION START]") != std::string::npos, "Session start block recorded");
     TEST_ASSERT(procStr.find("[EXECUTABLE SESSION END]") != std::string::npos, "Session end block recorded");
     TEST_ASSERT(procStr.find("[ASCII RAM CONSUMPTION GRAPH") != std::string::npos, "ASCII RAM graph generated");
 
-    std::ifstream htmlFile("LibertyLife_Telemetry_Graph.html");
-    std::string htmlStr((std::istreambuf_iterator<char>(htmlFile)), std::istreambuf_iterator<char>());
+    std::string htmlStr;
+    {
+        std::ifstream htmlFile("LibertyLife_Telemetry_Graph.html");
+        htmlStr.assign((std::istreambuf_iterator<char>(htmlFile)), std::istreambuf_iterator<char>());
+    }
     TEST_ASSERT(htmlStr.find("<svg") != std::string::npos && htmlStr.find("<polyline") != std::string::npos, "HTML SVG polyline chart verified");
 
     fs::remove("LibertyLife_Process.log");
@@ -499,9 +505,11 @@ void Test_ProcessTelemetry_MemoryAndGraph() {
 }
 
 int main() {
+    std::cout << std::unitbuf;
     std::cout << "====================================================================\n";
     std::cout << "  LibertyLife & OverDrive Runtime Subsystem Test Harness\n";
     std::cout << "  Automated Verification with Dynamic Street Density (100 peds/street)\n";
+    std::cout << std::unitbuf;
     std::cout << "====================================================================\n";
 
     Test_GhostPedestrian16_SizeAndPacking();
