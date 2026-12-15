@@ -80,6 +80,14 @@ bool ConfigManager::LoadConfig(const std::wstring& filePath, LibertyLifeConfig& 
             try {
                 outConfig.secludedAlleyTargetLoad = static_cast<uint32_t>(std::stoul(val));
             } catch (...) {}
+        } else if (key == "Island3DBudget") {
+            try {
+                outConfig.island3DBudget = static_cast<uint32_t>(std::stoul(val));
+            } catch (...) {}
+        } else if (key == "Island2DBudget") {
+            try {
+                outConfig.island2DBudget = static_cast<uint32_t>(std::stoul(val));
+            } catch (...) {}
         }
     }
 
@@ -120,6 +128,12 @@ bool ConfigManager::SaveConfig(const std::wstring& filePath, const LibertyLifeCo
 
     file << "; SecludedAlleyTargetLoad: Target pedestrians in alleys/industrial lanes.\n";
     file << "SecludedAlleyTargetLoad = " << config.secludedAlleyTargetLoad << "\n\n";
+
+    file << "; Island3DBudget: Visible 3D ped budget inside 95m/115m bubble.\n";
+    file << "Island3DBudget = " << config.island3DBudget << "\n\n";
+
+    file << "; Island2DBudget: Off-screen 2D tracked ped budget on active island.\n";
+    file << "Island2DBudget = " << config.island2DBudget << "\n\n";
 
     file << "[OverDrive]\n";
     file << "; OverDrive_SafeMode: Enforce safety floor and clamping.\n";

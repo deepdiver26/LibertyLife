@@ -27,7 +27,7 @@ static bool CheckHostLAA() {
 }
 
 static void GameLoopThread() {
-    constexpr DWORD TICK_INTERVAL_MS = 50; // 20 ticks per second for virtual transit simulation
+    constexpr DWORD TICK_INTERVAL_MS = 100; // 10 Hz bubble & 2D transit simulation tick
     DWORD lastTick = GetTickCount();
 
     while (g_running) {
@@ -81,7 +81,8 @@ static void OnPluginAttach(HMODULE hModule) {
     }
     OverDriveVEH::SetTelemetry(telemetry);
 
-    // 6. Initialize LibertyLife Core Simulation Loops
+    // 6. Initialize LibertyLife Core Simulation Loops with parsed config
+    LibertyLifeCore::Instance().SetConfig(config);
     LibertyLifeCore::Instance().Initialize(hModule);
 
     // 7. Launch background simulation thread

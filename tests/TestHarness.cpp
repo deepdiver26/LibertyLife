@@ -380,6 +380,64 @@ void Test_Milestones_HUD_Archetype_Waiver() {
     TEST_ASSERT(OverDriveWaiver::ValidateSessionKey("0000-0000-0000-SESSION") == false, "Forged session key rejected");
 }
 
+void Test_Phase1_IslandBudget_Hysteresis_Timeout() {
+    std::cout << "\n=== [TEST 11] Phase 1: Per-Island 200/600 Budget, 65/35 Split, 95m/115m Hysteresis & Timeout z ===\n";
+
+    // 1. Active Island detection
+    TEST_ASSERT(DetectActiveIsland(1200.0f, -600.0f) == ISLAND_PORTLAND, "Portland coordinates map to ISLAND_PORTLAND");
+    TEST_ASSERT(DetectActiveIsland(200.0f, -800.0f) == ISLAND_STAUNTON, "Staunton coordinates map to ISLAND_STAUNTON");
+    TEST_ASSERT(DetectActiveIsland(-900.0f, 100.0f) == ISLAND_SHORESIDE, "Shoreside coordinates map to ISLAND_SHORESIDE");
+
+    // 2. Per-island 800-citizen budget (200 3D / 600 2D) & 65/35 Working vs Standby ratio
+    SpatialDistrictManager mgr;
+    GhostPedestrianPool pool;
+    pool.InitializeDefaultCitizens(mgr.GetDefaultWaypoints(), GhostPedestrianPool::ISLAND_TOTAL_BUDGET);
+    TEST_ASSERT(pool.GetActiveCount() == 800, "Active island pool seeded with 800 citizens (200 3D + 600 2D budget)");
+    TEST_ASSERT(pool.GetWorkingClassCount() == 520, "Exactly 65% (520 / 800) assigned to Working Class");
+    TEST_ASSERT(pool.GetStandbyClassCount() == 280, "Exactly 35% (280 / 800) assigned to Standby Class");
+
+    // 3. 95m / 115m Hysteresis ring test
+    std::vector<TransitNode> localNodes = {
+        { 1, 0.0f, 0.0f, 10.0f, DISTRICT_BEDFORD_POINT },
+        { 2, 100.0f, 0.0f, 10.0f, DISTRICT_BEDFORD_POINT }
+    };
+    GhostPedestrianPool hPool;
+    hPool.InitializeDefaultCitizens(localNodes, 10);
+    // Move all peds to (0, 0) and test player at 80m (inside 95m -> reconstitute)
+    for (size_t i = 0; i < 10; ++i) {
+        auto* p = hPool.GetPed(i);
+        p->currentX = CompressCoord(0.0f);
+        p->currentY = CompressCoord(0.0f);
+    }
+    std::vector<GhostPedestrian16> spawned;
+    hPool.CheckReconstitution(80.0f, 0.0f, 200, spawned);
+    TEST_ASSERT(hPool.GetReconstitutedCount() == 10, "Peds within 95m reconstitute to 3D");
+
+    // Player moves to 105m (inside 95m-115m hysteresis buffer -> remain 3D, no flicker)
+    size_t deallocMid = hPool.DeallocateBeyondHysteresis(105.0f, 0.0f);
+    TEST_ASSERT(deallocMid == 0 && hPool.GetReconstitutedCount() == 10, "Peds at 105m remain 3D inside 95m/115m hysteresis buffer");
+
+    // Player moves to 125m (beyond 115m -> convert back to 2D)
+    size_t deallocFar = hPool.DeallocateBeyondHysteresis(125.0f, 0.0f);
+    TEST_ASSERT(deallocFar == 10 && hPool.GetReconstitutedCount() == 0, "Peds beyond 115m cleanly deallocate back to 2D");
+
+    // 4. Per-stretch predetermined timeout z watchdog test
+    std::vector<TransitNode> farNodes = {
+        { 1, 0.0f, 0.0f, 10.0f, DISTRICT_PORTLAND_HARBOR },
+        { 2, 1000.0f, 0.0f, 10.0f, DISTRICT_PORTLAND_HARBOR }
+    };
+    GhostPedestrianPool tPool;
+    tPool.InitializeDefaultCitizens(farNodes, 4);
+    // Force stretch timeout to 15s and simulate stuck ped for 20s
+    for (size_t i = 0; i < 4; ++i) {
+        auto* p = tPool.GetPed(i);
+        p->stretchTimeoutSec = 15;
+        p->departureTime = 0;
+    }
+    tPool.UpdateVirtualTransit(20.0f, 10, farNodes);
+    TEST_ASSERT(tPool.GetRecycledTimeoutCount() > 0, "Per-stretch timeout z watchdog recycled stuck off-screen NPCs");
+}
+
 int main() {
     std::cout << "====================================================================\n";
     std::cout << "  LibertyLife & OverDrive Runtime Subsystem Test Harness\n";
@@ -396,6 +454,7 @@ int main() {
     Test_OverDrive_VEH_ForensicLog();
     Test_PE_LAA_BitFlag();
     Test_Milestones_HUD_Archetype_Waiver();
+    Test_Phase1_IslandBudget_Hysteresis_Timeout();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("

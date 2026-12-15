@@ -2,10 +2,7 @@
 // LIBERTYLIFE & OVERDRIVE RUNTIME SUBSYSTEM - CONSOLIDATED SOURCE DISTRIBUTION
 // Target Platform: Grand Theft Auto III (RenderWare v3.x, Win32 / x86 Architecture)
 // Author / Engineering Lead: SevSaan
-// Feature: Dynamic Street Loads (100 peds/street in popular & open areas)
-// Distribution Classification: D-Day Source Release (Protected under custom grant)
-// Notice: Porting to GTA: Vice City or GTA: San Andreas is strictly forbidden
-//         until official trilogy release by author. Transitions to GPLv3 thereafter.
+// Phase 1: Per-Island 200/600 Budget, 65/35 Split, 95m/115m Hysteresis, Timeout z
 // ================================================================================
 
 
@@ -115,6 +112,28 @@ private:
 
 
 // --------------------------------------------------------------------------------
+// FILE: ArchetypeSpawner.h
+// --------------------------------------------------------------------------------
+
+#pragma once
+
+#include <cstdint>
+#include "GhostPedestrian.h"
+#include "AABBCorridor.h"
+#include "Scheduler.h"
+
+// Maps LibertyLife PedArchetype to GTA III ped model IDs (peds.ide)
+class ArchetypeSpawner {
+public:
+    // Returns the GTA III model ID for a given scheduled archetype
+    static int32_t GetGTA3ModelID(uint8_t archetypeID);
+
+    // Resolves the scheduled model ID for a reconstituted GhostPedestrian16
+    static int32_t ResolveScheduledModel(const GhostPedestrian16& ghost, DistrictID district, SchedulePhase phase);
+};
+
+
+// --------------------------------------------------------------------------------
 // FILE: Config.h
 // --------------------------------------------------------------------------------
 
@@ -125,7 +144,7 @@ private:
 
 struct LibertyLifeConfig {
     uint32_t cPedTurnLNPCLott = 300000;    // 5 minutes (300,000 ms) default
-    uint32_t ghostPoolCapacity = 1024;     // Expanded ghost pool (supports up to 4096)
+    uint32_t ghostPoolCapacity = 800;      // Per-island budget: 200 3D + 600 2D tracked
     bool     overDriveSafeMode = true;     // Safe clamping mode
     bool     uncappedActive = false;       // Phase 3 uncapped flag
     std::string sessionKey = "";           // Machine-salted waiver key
@@ -133,7 +152,9 @@ struct LibertyLifeConfig {
     std::string logFilePath = "OverDrive.log";
     float    pedDensityMultiplier = 1.0f;
 
-    // Dynamic Street Load Configuration
+    // Per-Island & Dynamic Street Load Configuration
+    uint32_t island3DBudget = 200;         // Max visible 3D peds in 95m/115m bubble
+    uint32_t island2DBudget = 600;         // Off-screen 2D tracked peds on active island
     bool     dynamicStreetDensity = true;  // Scale density per street openness/popularity
     uint32_t popularStreetTargetLoad = 100;// 100 people per popular/open avenue
     uint32_t standardRoadTargetLoad  = 35; // 35 people for normal streets
@@ -167,9 +188,9 @@ struct GhostPedestrian16 {
     uint16_t targetNodeID;      // Destination routing waypoint ID (2 bytes)
     uint8_t  archetypeID;       // Model identifier (e.g., Dockworker, Suit, Mob) (1 byte)
     uint8_t  schedulePhase;     // Active block within the Modulo-7 calendar (1 byte)
-    uint32_t departureTime;     // In-game timestamp tracking journey start (4 bytes)
-    uint16_t transitFlags;      // Bitfield: [Walking | WaitingBus | Subway | ShiftComplete] (2 bytes)
-    uint16_t reservedPadding;   // Alignment padding to guarantee exact 16-byte footprint (2 bytes)
+    uint32_t departureTime;     // Sim timestamp (seconds) when current stretch started (4 bytes)
+    uint16_t transitFlags;      // Bitfield: [Walking | WaitingBus | Subway | ShiftComplete | WorkingClass] (2 bytes)
+    uint16_t stretchTimeoutSec; // Predetermined per-stretch timeout z in seconds (2 bytes)
 };
 #pragma pack(pop)
 
@@ -184,7 +205,8 @@ enum TransitFlags : uint16_t {
     TRANSIT_SHIFT_COMPLETE = 1 << 3,
     TRANSIT_LEISURE        = 1 << 4,
     TRANSIT_RECONSTITUTED  = 1 << 5,
-    TRANSIT_ACTIVE         = 1 << 6
+    TRANSIT_ACTIVE         = 1 << 6,
+    TRANSIT_WORKING_CLASS  = 1 << 7  // 65% Working Class; unset = 35% Standby Class
 };
 
 // Pedestrian Archetypes matching GTA III models and districts
@@ -228,29 +250,65 @@ struct TransitNode {
     uint8_t districtId;
 };
 
-// Ghost Pedestrian Pool Manager with dynamic crowd support
+// Liberty City Island Partitioning
+enum IslandID : uint8_t {
+    ISLAND_PORTLAND  = 0, // Eastern island (X >= 600)
+    ISLAND_STAUNTON  = 1, // Central island (-400 <= X < 600)
+    ISLAND_SHORESIDE = 2  // Western island (X < -400)
+};
+
+inline IslandID DetectActiveIsland(float x, float /*y*/) {
+    if (x >= 600.0f) return ISLAND_PORTLAND;
+    if (x >= -400.0f) return ISLAND_STAUNTON;
+    return ISLAND_SHORESIDE;
+}
+
+inline const char* GetIslandName(IslandID island) {
+    switch (island) {
+    case ISLAND_PORTLAND:  return "Portland";
+    case ISLAND_STAUNTON:  return "Staunton Island";
+    case ISLAND_SHORESIDE: return "Shoreside Vale";
+    default:               return "Liberty City";
+    }
+}
+
+// Ghost Pedestrian Pool Manager with per-island budget & 95m/115m hysteresis
 class GhostPedestrianPool {
 public:
-    static constexpr size_t MAX_GHOST_PEDS = 4096;        // Expanded virtual citizen pool
-    static constexpr float RECONSTITUTION_RADIUS = 85.0f; // Distance in meters to reconstitute full ped
-    static constexpr float DESPAWN_RADIUS        = 110.0f;
+    static constexpr size_t MAX_GHOST_PEDS       = 4096;
+    static constexpr size_t ISLAND_3D_BUDGET     = 200;   // Max visible 3D peds in 95m/115m bubble
+    static constexpr size_t ISLAND_2D_BUDGET     = 600;   // Off-screen 2D tracked peds on active island
+    static constexpr size_t ISLAND_TOTAL_BUDGET  = ISLAND_3D_BUDGET + ISLAND_2D_BUDGET; // 800 citizens
+    static constexpr float RECONSTITUTION_RADIUS = 95.0f; // 2D -> 3D entry threshold (meters)
+    static constexpr float DESPAWN_RADIUS        = 115.0f;// 3D -> 2D exit threshold (20m hysteresis)
+    static constexpr float HUB_ENTRY_RADIUS      = 3.5f;  // Despawn cleanly into building hub (meters)
+
+    static uint16_t CalculateStretchTimeoutSeconds(float stretchLengthMeters);
 
     GhostPedestrianPool();
     ~GhostPedestrianPool() = default;
 
-    void InitializeDefaultCitizens(const std::vector<TransitNode>& nodes, size_t totalCitizens = 1024);
+    void InitializeDefaultCitizens(const std::vector<TransitNode>& nodes, size_t totalCitizens = ISLAND_TOTAL_BUDGET);
     size_t GetActiveCount() const;
+    size_t GetReconstitutedCount() const;
+    size_t GetTracked2DCount() const;
+    size_t GetWorkingClassCount() const;
+    size_t GetStandbyClassCount() const;
+    uint32_t GetRecycledTimeoutCount() const { return m_recycledTimeoutCount; }
+    uint32_t GetHubDespawnCount() const { return m_hubDespawnCount; }
+
     GhostPedestrian16* GetPed(size_t index);
     const GhostPedestrian16* GetPed(size_t index) const;
 
-    // Simulation tick for off-screen transit
+    // Simulation tick for off-screen transit (including per-stretch timeout z watchdog)
     void UpdateVirtualTransit(float deltaRealSeconds, uint32_t currentInGameMinutes, const std::vector<TransitNode>& nodes);
 
-    // Dynamic density reconstitution with target street load clamping
+    // 95m / 115m hysteresis bubble transitions
     size_t CheckReconstitution(float playerX, float playerY, uint32_t targetStreetLoad, std::vector<GhostPedestrian16>& outPedsToSpawn);
+    size_t DeallocateBeyondHysteresis(float playerX, float playerY);
     bool DespawnAndStore(float worldX, float worldY, uint8_t archetype, uint8_t schedulePhase, uint16_t targetNode);
 
-    // Dynamic crowd injection for popular streets (e.g. 100 people per open avenue)
+    // Dynamic crowd injection / spatial query
     size_t CountPedsInRadius(float centerX, float centerY, float radiusMeters) const;
 
     // Serialization helper
@@ -258,6 +316,9 @@ public:
 
 private:
     std::vector<GhostPedestrian16> m_pool;
+    float m_simClockSeconds = 0.0f;
+    uint32_t m_recycledTimeoutCount = 0;
+    uint32_t m_hubDespawnCount = 0;
 };
 
 
@@ -289,11 +350,18 @@ class LibertyLifeCore {
 public:
     static LibertyLifeCore& Instance();
 
+    void SetConfig(const LibertyLifeConfig& config) { m_config = config; }
     bool Initialize(HMODULE hModule);
     void Shutdown();
 
     void OnEngineTick(float deltaSeconds);
     void ExecuteLotteryTick();
+
+    // Live GTA III memory sync & street-load application
+    void SyncLiveGameState();
+    uint32_t GetCurrentTargetStreetLoad() const { return m_currentTargetStreetLoad; }
+    const char* GetCurrentStreetName() const { return m_currentStreetName; }
+    IslandID GetActiveIsland() const { return m_activeIsland; }
 
     GhostPedestrianPool& GetGhostPool() { return m_ghostPool; }
     TemporalScheduler& GetScheduler() { return m_scheduler; }
@@ -313,6 +381,10 @@ private:
     GhostPedestrianPool m_ghostPool;
     TemporalScheduler m_scheduler;
     SpatialDistrictManager m_districtManager;
+
+    uint32_t m_currentTargetStreetLoad = 35;
+    const char* m_currentStreetName = "Liberty City";
+    IslandID m_activeIsland = ISLAND_PORTLAND;
 };
 
 
@@ -405,6 +477,25 @@ private:
 
 
 // --------------------------------------------------------------------------------
+// FILE: OverDrive_Waiver.h
+// --------------------------------------------------------------------------------
+
+#pragma once
+
+#include <string>
+
+class OverDriveWaiver {
+public:
+    // Generates the deterministic machine-salted session key for this PC
+    // Format: XXXX-XXXX-XXXX-SESSION
+    static std::string GenerateMachineSessionKey();
+
+    // Validates a user-provided OverDrive_SessionKey from LibertyLife.ini
+    static bool ValidateSessionKey(const std::string& providedKey);
+};
+
+
+// --------------------------------------------------------------------------------
 // FILE: Scheduler.h
 // --------------------------------------------------------------------------------
 
@@ -431,11 +522,12 @@ enum SchedulePhase : uint8_t {
     PHASE_WORK_MORNING      = 1, // 09:30 - 12:00 (On-site work)
     PHASE_LUNCHTIME_DRIFT   = 2, // 12:00 - 13:30 (Sidewalk diners & vendors)
     PHASE_WORK_AFTERNOON    = 3, // 13:30 - 17:00 (Industrial / Corporate shift)
-    PHASE_EVENING_EGRESS    = 4, // 17:00 - 19:30 (Flow reverses home)
-    PHASE_EVENING_LEISURE   = 5, // 19:30 - 22:00 (Neighborhood social)
-    PHASE_NIGHT_QUIET       = 6, // 22:00 - 07:00 (Residential curfew / low ambient)
-    PHASE_WEEKEND_LEISURE   = 7, // Friday night - Sunday: Promenades & red-light districts (+300%)
-    PHASE_COUNT             = 8
+    PHASE_EVENING_EGRESS    = 4, // 17:00 - 19:30 (Flow reverses home, ~18:00 peak)
+    PHASE_DINNER_DRIFT      = 5, // 19:30 - 21:30 (Dinner influx at food/commercial hubs)
+    PHASE_EVENING_LEISURE   = 6, // 21:30 - 22:30 (Neighborhood social / nightlife ramp)
+    PHASE_NIGHT_QUIET       = 7, // 22:30 - 07:00 (Residential curfew / nightlife)
+    PHASE_WEEKEND_LEISURE   = 8, // Friday night - Sunday: Promenades & red-light districts (+300%)
+    PHASE_COUNT             = 9
 };
 
 // Scheduler constants
@@ -481,6 +573,46 @@ private:
     uint32_t m_currentDayIndex = 0; // Starts on Monday (Day 0)
     uint32_t m_totalInGameMinutes = 480; // 8:00 AM on Day 0
     uint32_t m_lastLotteryTimeMs = 0;
+};
+
+
+// --------------------------------------------------------------------------------
+// FILE: TelemetryHUD.h
+// --------------------------------------------------------------------------------
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+struct TelemetrySnapshot {
+    const char* districtName = "Liberty City";
+    const char* streetName   = "Liberty City";
+    uint32_t targetLoadTier  = 35;
+    const char* dayName      = "Monday";
+    const char* phaseName    = "Morning Commute";
+    size_t activeGhostPeds   = 0;
+    size_t totalGhostBytes   = 0;
+    bool uncappedActive      = false;
+};
+
+class TelemetryHUD {
+public:
+    static TelemetryHUD& Instance();
+
+    // Edge-triggered F9 toggle
+    void PollToggleKey();
+    bool IsVisible() const { return m_visible; }
+    void SetVisible(bool visible) { m_visible = visible; }
+
+    // Formats HUD string with Rockstar inline color tokens (~b~, ~w~, ~y~, ~g~, ~r~)
+    // Designed for Events::drawHudEvent (2D pass) CFont rendering
+    std::string FormatHudOverlay(const TelemetrySnapshot& snap) const;
+
+private:
+    TelemetryHUD() = default;
+    bool m_visible = true;
+    bool m_prevF9Down = false;
 };
 
 
@@ -827,6 +959,52 @@ uint8_t SpatialDistrictManager::SelectPedArchetype(DistrictID district, Schedule
 
 
 // --------------------------------------------------------------------------------
+// FILE: ArchetypeSpawner.cpp
+// --------------------------------------------------------------------------------
+
+#include "../include/ArchetypeSpawner.h"
+
+int32_t ArchetypeSpawner::GetGTA3ModelID(uint8_t archetypeID) {
+    // Standard GTA III peds.ide model indices
+    switch (archetypeID) {
+    case ARCHETYPE_CIVILIAN_MALE:   return 30; // MALE01
+    case ARCHETYPE_CIVILIAN_FEMALE: return 31; // FEMALE01
+    case ARCHETYPE_DOCKWORKER:      return 48; // DOCKWRK
+    case ARCHETYPE_CORPORATE_SUIT:  return 34; // B_MAN1
+    case ARCHETYPE_MAFIA_MOB:       return 10; // GANG01 (Mafia)
+    case ARCHETYPE_TRIAD_GANG:      return 12; // GANG03 (Triads)
+    case ARCHETYPE_DIABLO_GANG:     return 14; // GANG05 (Diablos)
+    case ARCHETYPE_YAKUZA:          return 16; // GANG07 (Yakuza)
+    case ARCHETYPE_NIGHTCLUBBER:    return 43; // PROSTITUTE / Clubber
+    case ARCHETYPE_DINER_VENDOR:    return 37; // SHOPKEEPER
+    case ARCHETYPE_TOURIST:         return 32; // MALE02
+    default:                        return 30;
+    }
+}
+
+int32_t ArchetypeSpawner::ResolveScheduledModel(const GhostPedestrian16& ghost, DistrictID district, SchedulePhase phase) {
+    // Weekend nightlife override in Red Light / Hepburn Heights
+    if (phase == PHASE_WEEKEND_LEISURE &&
+        (district == DISTRICT_RED_LIGHT_ZONE || district == DISTRICT_HEPBURN_HEIGHTS)) {
+        return GetGTA3ModelID(ARCHETYPE_NIGHTCLUBBER);
+    }
+
+    // Weekday corporate/industrial overrides
+    if (district == DISTRICT_PORTLAND_HARBOR &&
+        (phase == PHASE_COMMUTE_MORNING || phase == PHASE_WORK_MORNING || phase == PHASE_WORK_AFTERNOON)) {
+        return GetGTA3ModelID(ARCHETYPE_DOCKWORKER);
+    }
+
+    if ((district == DISTRICT_TORRINGTON || district == DISTRICT_BEDFORD_POINT) &&
+        (phase == PHASE_WORK_MORNING || phase == PHASE_WORK_AFTERNOON)) {
+        return GetGTA3ModelID(ARCHETYPE_CORPORATE_SUIT);
+    }
+
+    return GetGTA3ModelID(ghost.archetypeID);
+}
+
+
+// --------------------------------------------------------------------------------
 // FILE: Config.cpp
 // --------------------------------------------------------------------------------
 
@@ -912,6 +1090,14 @@ bool ConfigManager::LoadConfig(const std::wstring& filePath, LibertyLifeConfig& 
             try {
                 outConfig.secludedAlleyTargetLoad = static_cast<uint32_t>(std::stoul(val));
             } catch (...) {}
+        } else if (key == "Island3DBudget") {
+            try {
+                outConfig.island3DBudget = static_cast<uint32_t>(std::stoul(val));
+            } catch (...) {}
+        } else if (key == "Island2DBudget") {
+            try {
+                outConfig.island2DBudget = static_cast<uint32_t>(std::stoul(val));
+            } catch (...) {}
         }
     }
 
@@ -953,6 +1139,12 @@ bool ConfigManager::SaveConfig(const std::wstring& filePath, const LibertyLifeCo
     file << "; SecludedAlleyTargetLoad: Target pedestrians in alleys/industrial lanes.\n";
     file << "SecludedAlleyTargetLoad = " << config.secludedAlleyTargetLoad << "\n\n";
 
+    file << "; Island3DBudget: Visible 3D ped budget inside 95m/115m bubble.\n";
+    file << "Island3DBudget = " << config.island3DBudget << "\n\n";
+
+    file << "; Island2DBudget: Off-screen 2D tracked ped budget on active island.\n";
+    file << "Island2DBudget = " << config.island2DBudget << "\n\n";
+
     file << "[OverDrive]\n";
     file << "; OverDrive_SafeMode: Enforce safety floor and clamping.\n";
     file << "OverDrive_SafeMode = " << (config.overDriveSafeMode ? "1" : "0") << "\n\n";
@@ -992,6 +1184,7 @@ bool ConfigManager::RewriteClampedValue(const std::wstring& filePath, uint32_t s
 #include "../include/OverDrive_Clamping.h"
 #include "../include/OverDrive_Backup.h"
 #include "../include/OverDrive_VEH.h"
+#include "../include/OverDrive_Waiver.h"
 #include "../include/Config.h"
 
 static std::atomic<bool> g_running{ false };
@@ -1012,7 +1205,7 @@ static bool CheckHostLAA() {
 }
 
 static void GameLoopThread() {
-    constexpr DWORD TICK_INTERVAL_MS = 50; // 20 ticks per second for virtual transit simulation
+    constexpr DWORD TICK_INTERVAL_MS = 100; // 10 Hz bubble & 2D transit simulation tick
     DWORD lastTick = GetTickCount();
 
     while (g_running) {
@@ -1039,12 +1232,15 @@ static void OnPluginAttach(HMODULE hModule) {
     // If cPedTurnLNPCLott < 100,000 ms, trips interrupt, rewrites disk, and renders modal
     OverDriveClamping::EnforceSafetyFloor(iniPath, config);
 
-    // 4. Pre-Execution Backup Gatekeeper: if experimental/uncapped mode is active
+    // 4. Pre-Execution Backup Gatekeeper & Phase 3 Machine-Salted Waiver Check
     if (config.uncappedActive || !config.overDriveSafeMode) {
         std::wstring backupDir(config.backupDirectory.begin(), config.backupDirectory.end());
         if (!OverDriveBackup::VerifyBackupIntegrity(backupDir, L".")) {
             OverDriveBackup::ShowBackupRequiredModal();
             return;
+        }
+        if (config.uncappedActive && !OverDriveWaiver::ValidateSessionKey(config.sessionKey)) {
+            config.uncappedActive = false; // Downgrade to Safe Clamped Mode if waiver key is invalid
         }
     }
 
@@ -1063,7 +1259,8 @@ static void OnPluginAttach(HMODULE hModule) {
     }
     OverDriveVEH::SetTelemetry(telemetry);
 
-    // 6. Initialize LibertyLife Core Simulation Loops
+    // 6. Initialize LibertyLife Core Simulation Loops with parsed config
+    LibertyLifeCore::Instance().SetConfig(config);
     LibertyLifeCore::Instance().Initialize(hModule);
 
     // 7. Launch background simulation thread
@@ -1102,19 +1299,29 @@ BOOL WINAPI DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserved
 #include <algorithm>
 #include <cmath>
 
+uint16_t GhostPedestrianPool::CalculateStretchTimeoutSeconds(float stretchLengthMeters) {
+    // Predetermined per-stretch timeout z = (distance / walkSpeed) + 10s buffer
+    float raw = (stretchLengthMeters / 1.4f) + 10.0f;
+    if (raw < 15.0f) raw = 15.0f;
+    if (raw > 65000.0f) raw = 65000.0f;
+    return static_cast<uint16_t>(raw + 0.5f);
+}
+
 GhostPedestrianPool::GhostPedestrianPool() {
     m_pool.reserve(MAX_GHOST_PEDS);
 }
 
 void GhostPedestrianPool::InitializeDefaultCitizens(const std::vector<TransitNode>& nodes, size_t totalCitizens) {
     m_pool.clear();
+    m_simClockSeconds = 0.0f;
+    m_recycledTimeoutCount = 0;
+    m_hubDespawnCount = 0;
     if (nodes.empty()) return;
 
     if (totalCitizens > MAX_GHOST_PEDS) {
         totalCitizens = MAX_GHOST_PEDS;
     }
 
-    // Seed virtual citizens across the districts and open avenues
     for (size_t i = 0; i < totalCitizens; ++i) {
         GhostPedestrian16 ped{};
         size_t originNodeIdx = i % nodes.size();
@@ -1127,27 +1334,33 @@ void GhostPedestrianPool::InitializeDefaultCitizens(const std::vector<TransitNod
         ped.currentY = CompressCoord(origin.y);
         ped.targetNodeID = target.id;
 
-        // Distribute archetypes based on node district
-        if (origin.districtId == 0) { // Portland Harbor
+        if (origin.districtId == 0) {
             ped.archetypeID = (i % 3 == 0) ? ARCHETYPE_DOCKWORKER : ARCHETYPE_CIVILIAN_MALE;
-        } else if (origin.districtId == 1) { // Saint Mark's
+        } else if (origin.districtId == 1) {
             ped.archetypeID = (i % 2 == 0) ? ARCHETYPE_MAFIA_MOB : ARCHETYPE_CIVILIAN_MALE;
-        } else if (origin.districtId == 2) { // Hepburn Heights
+        } else if (origin.districtId == 2) {
             ped.archetypeID = (i % 2 == 0) ? ARCHETYPE_DIABLO_GANG : ARCHETYPE_CIVILIAN_FEMALE;
-        } else if (origin.districtId == 3) { // Chinatown
+        } else if (origin.districtId == 3) {
             ped.archetypeID = (i % 2 == 0) ? ARCHETYPE_TRIAD_GANG : ARCHETYPE_DINER_VENDOR;
-        } else if (origin.districtId == 4) { // Red Light
+        } else if (origin.districtId == 4) {
             ped.archetypeID = (i % 2 == 0) ? ARCHETYPE_NIGHTCLUBBER : ARCHETYPE_CIVILIAN_FEMALE;
-        } else if (origin.districtId == 5 || origin.districtId == 6) { // Torrington / Bedford Point
+        } else if (origin.districtId == 5 || origin.districtId == 6) {
             ped.archetypeID = (i % 3 == 0) ? ARCHETYPE_CORPORATE_SUIT : ARCHETYPE_CIVILIAN_MALE;
         } else {
             ped.archetypeID = static_cast<uint8_t>(i % ARCHETYPE_COUNT);
         }
 
-        ped.schedulePhase = 0; // Commute morning
+        ped.schedulePhase = 0;
         ped.departureTime = 0;
-        ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING;
-        ped.reservedPadding = 0;
+
+        float dx = target.x - origin.x;
+        float dy = target.y - origin.y;
+        float dist = std::sqrt(dx * dx + dy * dy);
+        ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(dist);
+
+        // 65% Working Class, 35% Standby Class
+        uint16_t classFlag = ((i % 100) < 65) ? TRANSIT_WORKING_CLASS : TRANSIT_NONE;
+        ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | classFlag;
 
         m_pool.push_back(ped);
     }
@@ -1156,33 +1369,61 @@ void GhostPedestrianPool::InitializeDefaultCitizens(const std::vector<TransitNod
 size_t GhostPedestrianPool::GetActiveCount() const {
     size_t active = 0;
     for (const auto& ped : m_pool) {
-        if (ped.transitFlags & TRANSIT_ACTIVE) {
-            active++;
-        }
+        if (ped.transitFlags & TRANSIT_ACTIVE) active++;
     }
     return active;
 }
 
-GhostPedestrian16* GhostPedestrianPool::GetPed(size_t index) {
-    if (index < m_pool.size()) {
-        return &m_pool[index];
+size_t GhostPedestrianPool::GetReconstitutedCount() const {
+    size_t count = 0;
+    for (const auto& ped : m_pool) {
+        if ((ped.transitFlags & TRANSIT_ACTIVE) && (ped.transitFlags & TRANSIT_RECONSTITUTED)) count++;
     }
-    return nullptr;
+    return count;
+}
+
+size_t GhostPedestrianPool::GetTracked2DCount() const {
+    size_t count = 0;
+    for (const auto& ped : m_pool) {
+        if ((ped.transitFlags & TRANSIT_ACTIVE) && !(ped.transitFlags & TRANSIT_RECONSTITUTED)) count++;
+    }
+    return count;
+}
+
+size_t GhostPedestrianPool::GetWorkingClassCount() const {
+    size_t count = 0;
+    for (const auto& ped : m_pool) {
+        if ((ped.transitFlags & TRANSIT_ACTIVE) && (ped.transitFlags & TRANSIT_WORKING_CLASS)) count++;
+    }
+    return count;
+}
+
+size_t GhostPedestrianPool::GetStandbyClassCount() const {
+    size_t count = 0;
+    for (const auto& ped : m_pool) {
+        if ((ped.transitFlags & TRANSIT_ACTIVE) && !(ped.transitFlags & TRANSIT_WORKING_CLASS)) count++;
+    }
+    return count;
+}
+
+GhostPedestrian16* GhostPedestrianPool::GetPed(size_t index) {
+    return (index < m_pool.size()) ? &m_pool[index] : nullptr;
 }
 
 const GhostPedestrian16* GhostPedestrianPool::GetPed(size_t index) const {
-    if (index < m_pool.size()) {
-        return &m_pool[index];
-    }
-    return nullptr;
+    return (index < m_pool.size()) ? &m_pool[index] : nullptr;
 }
 
-void GhostPedestrianPool::UpdateVirtualTransit(float deltaRealSeconds, uint32_t currentInGameMinutes, const std::vector<TransitNode>& nodes) {
+void GhostPedestrianPool::UpdateVirtualTransit(float deltaRealSeconds, uint32_t /*currentInGameMinutes*/, const std::vector<TransitNode>& nodes) {
     if (nodes.empty()) return;
 
+    m_simClockSeconds += deltaRealSeconds;
+    uint32_t nowSec = static_cast<uint32_t>(m_simClockSeconds);
     const float walkSpeed = 1.4f * deltaRealSeconds;
+    const float hubRadiusSq = HUB_ENTRY_RADIUS * HUB_ENTRY_RADIUS;
 
-    for (auto& ped : m_pool) {
+    for (size_t idx = 0; idx < m_pool.size(); ++idx) {
+        auto& ped = m_pool[idx];
         if (!(ped.transitFlags & TRANSIT_ACTIVE)) continue;
         if (ped.transitFlags & TRANSIT_RECONSTITUTED) continue;
 
@@ -1190,26 +1431,58 @@ void GhostPedestrianPool::UpdateVirtualTransit(float deltaRealSeconds, uint32_t 
         float curY = DecompressCoord(ped.currentY);
 
         const TransitNode* pTarget = nullptr;
-        for (const auto& node : nodes) {
-            if (node.id == ped.targetNodeID) {
-                pTarget = &node;
+        size_t targetIdx = 0;
+        for (size_t n = 0; n < nodes.size(); ++n) {
+            if (nodes[n].id == ped.targetNodeID) {
+                pTarget = &nodes[n];
+                targetIdx = n;
                 break;
             }
         }
 
         if (!pTarget) {
             pTarget = &nodes[0];
+            targetIdx = 0;
             ped.targetNodeID = pTarget->id;
+        }
+
+        // Per-stretch timeout z watchdog: recycle stuck NPC slot to a fresh candidate
+        if (ped.stretchTimeoutSec > 0 && nowSec > ped.departureTime &&
+            (nowSec - ped.departureTime) > ped.stretchTimeoutSec) {
+            size_t freshOriginIdx = (idx + nowSec) % nodes.size();
+            size_t freshTargetIdx = (freshOriginIdx + 1) % nodes.size();
+            const auto& freshOrigin = nodes[freshOriginIdx];
+            const auto& freshTarget = nodes[freshTargetIdx];
+
+            ped.currentX = CompressCoord(freshOrigin.x);
+            ped.currentY = CompressCoord(freshOrigin.y);
+            ped.targetNodeID = freshTarget.id;
+            ped.departureTime = nowSec;
+
+            float fdx = freshTarget.x - freshOrigin.x;
+            float fdy = freshTarget.y - freshOrigin.y;
+            ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(std::sqrt(fdx * fdx + fdy * fdy));
+            ped.transitFlags &= ~TRANSIT_SHIFT_COMPLETE;
+            m_recycledTimeoutCount++;
+            continue;
         }
 
         float dx = pTarget->x - curX;
         float dy = pTarget->y - curY;
         float distSq = dx * dx + dy * dy;
 
-        if (distSq < 4.0f) {
-            size_t nextIdx = (ped.targetNodeID + 1) % nodes.size();
-            ped.targetNodeID = nodes[nextIdx].id;
+        // Arrived within HUB_ENTRY_RADIUS (3.5m): simulate building entry & advance to next stretch
+        if (distSq <= hubRadiusSq) {
+            size_t nextIdx = (targetIdx + 1) % nodes.size();
+            const auto& nextNode = nodes[nextIdx];
+            ped.targetNodeID = nextNode.id;
+            ped.departureTime = nowSec;
+
+            float ndx = nextNode.x - curX;
+            float ndy = nextNode.y - curY;
+            ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(std::sqrt(ndx * ndx + ndy * ndy));
             ped.transitFlags |= TRANSIT_SHIFT_COMPLETE;
+            m_hubDespawnCount++;
         } else {
             float dist = std::sqrt(distSq);
             float stepX = (dx / dist) * walkSpeed;
@@ -1224,16 +1497,18 @@ void GhostPedestrianPool::UpdateVirtualTransit(float deltaRealSeconds, uint32_t 
 }
 
 size_t GhostPedestrianPool::CheckReconstitution(float playerX, float playerY, uint32_t targetStreetLoad, std::vector<GhostPedestrian16>& outPedsToSpawn) {
-    size_t count = 0;
-    const float rSq = RECONSTITUTION_RADIUS * RECONSTITUTION_RADIUS;
-
-    if (targetStreetLoad == 0) {
-        targetStreetLoad = 35;
+    size_t currentlyRendered = GetReconstitutedCount();
+    size_t budgetCap = (targetStreetLoad > 0) ? targetStreetLoad : static_cast<uint32_t>(ISLAND_3D_BUDGET);
+    if (budgetCap > ISLAND_3D_BUDGET) {
+        budgetCap = ISLAND_3D_BUDGET;
     }
 
+    size_t spawnedNow = 0;
+    const float rSq = RECONSTITUTION_RADIUS * RECONSTITUTION_RADIUS;
+
     for (auto& ped : m_pool) {
-        if (count >= targetStreetLoad) {
-            break; // Reached dynamic street density quota (e.g. 100 people for open avenue)
+        if ((currentlyRendered + spawnedNow) >= budgetCap) {
+            break;
         }
 
         if (!(ped.transitFlags & TRANSIT_ACTIVE)) continue;
@@ -1249,11 +1524,34 @@ size_t GhostPedestrianPool::CheckReconstitution(float playerX, float playerY, ui
         if (distSq <= rSq) {
             ped.transitFlags |= TRANSIT_RECONSTITUTED;
             outPedsToSpawn.push_back(ped);
-            count++;
+            spawnedNow++;
         }
     }
 
-    return count;
+    return spawnedNow;
+}
+
+size_t GhostPedestrianPool::DeallocateBeyondHysteresis(float playerX, float playerY) {
+    size_t deallocated = 0;
+    const float rSq = DESPAWN_RADIUS * DESPAWN_RADIUS; // 115.0m exit ring
+
+    for (auto& ped : m_pool) {
+        if (!(ped.transitFlags & TRANSIT_ACTIVE)) continue;
+        if (!(ped.transitFlags & TRANSIT_RECONSTITUTED)) continue;
+
+        float pedX = DecompressCoord(ped.currentX);
+        float pedY = DecompressCoord(ped.currentY);
+        float dx = pedX - playerX;
+        float dy = pedY - playerY;
+
+        if ((dx * dx + dy * dy) > rSq) {
+            ped.transitFlags &= ~TRANSIT_RECONSTITUTED;
+            ped.departureTime = static_cast<uint32_t>(m_simClockSeconds);
+            deallocated++;
+        }
+    }
+
+    return deallocated;
 }
 
 size_t GhostPedestrianPool::CountPedsInRadius(float centerX, float centerY, float radiusMeters) const {
@@ -1273,6 +1571,8 @@ size_t GhostPedestrianPool::CountPedsInRadius(float centerX, float centerY, floa
 }
 
 bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t archetype, uint8_t schedulePhase, uint16_t targetNode) {
+    uint32_t nowSec = static_cast<uint32_t>(m_simClockSeconds);
+
     for (auto& ped : m_pool) {
         if (ped.transitFlags & TRANSIT_RECONSTITUTED) {
             ped.currentX = CompressCoord(worldX);
@@ -1280,7 +1580,9 @@ bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t ar
             ped.archetypeID = archetype;
             ped.schedulePhase = schedulePhase;
             ped.targetNodeID = targetNode;
-            ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING;
+            ped.departureTime = nowSec;
+            ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(60.0f);
+            ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | (ped.transitFlags & TRANSIT_WORKING_CLASS);
             return true;
         }
     }
@@ -1292,8 +1594,9 @@ bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t ar
         ped.archetypeID = archetype;
         ped.schedulePhase = schedulePhase;
         ped.targetNodeID = targetNode;
-        ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING;
-        ped.reservedPadding = 0;
+        ped.departureTime = nowSec;
+        ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(60.0f);
+        ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | TRANSIT_WORKING_CLASS;
         m_pool.push_back(ped);
         return true;
     }
@@ -1686,12 +1989,193 @@ LONG WINAPI OverDriveVEH::VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptio
 
 
 // --------------------------------------------------------------------------------
+// FILE: OverDrive_Waiver.cpp
+// --------------------------------------------------------------------------------
+
+#include "../include/OverDrive_Waiver.h"
+#include <windows.h>
+#include <sstream>
+#include <iomanip>
+#include <cstdint>
+
+static uint32_t Fnv1aHash(const std::string& data, uint32_t seed = 0x811C9DC5u) {
+    uint32_t hash = seed;
+    for (unsigned char c : data) {
+        hash ^= c;
+        hash *= 0x01000193u;
+    }
+    return hash;
+}
+
+std::string OverDriveWaiver::GenerateMachineSessionKey() {
+    DWORD volumeSerial = 0;
+    GetVolumeInformationW(L"C:\\", NULL, 0, &volumeSerial, NULL, NULL, NULL, 0);
+
+    char compName[MAX_COMPUTERNAME_LENGTH + 1] = {};
+    DWORD compSize = sizeof(compName);
+    GetComputerNameA(compName, &compSize);
+
+    std::ostringstream saltInput;
+    saltInput << "OVERDRIVE_WAIVER_V1|" << std::hex << volumeSerial << "|" << compName;
+    std::string raw = saltInput.str();
+
+    uint32_t h1 = Fnv1aHash(raw, 0x811C9DC5u);
+    uint32_t h2 = Fnv1aHash(raw, 0x9E3779B9u);
+
+    std::ostringstream key;
+    key << std::uppercase << std::hex << std::setfill('0')
+        << std::setw(4) << ((h1 >> 16) & 0xFFFF) << "-"
+        << std::setw(4) << (h1 & 0xFFFF) << "-"
+        << std::setw(4) << ((h2 >> 16) & 0xFFFF) << "-SESSION";
+    return key.str();
+}
+
+bool OverDriveWaiver::ValidateSessionKey(const std::string& providedKey) {
+    if (providedKey.empty()) return false;
+    return providedKey == GenerateMachineSessionKey();
+}
+
+
+// --------------------------------------------------------------------------------
 // FILE: RenderWareHook.cpp
 // --------------------------------------------------------------------------------
 
 #include "../include/LibertyLife.h"
+#include "../include/TelemetryHUD.h"
 #include <windows.h>
-#include <iostream>
+#include <vector>
+#include <fstream>
+#include <cstring>
+
+namespace {
+    // Safe SEH-guarded memory read so mismatched .exe versions never crash the host process
+    template <typename T>
+    bool SafeReadMemory(uintptr_t address, T& outValue) {
+        __try {
+            outValue = *reinterpret_cast<const volatile T*>(address);
+            return true;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
+
+    template <typename T>
+    bool SafeWriteMemory(uintptr_t address, T value) {
+        DWORD oldProtect = 0;
+        if (!VirtualProtect(reinterpret_cast<LPVOID>(address), sizeof(T), PAGE_EXECUTE_READWRITE, &oldProtect)) {
+            return false;
+        }
+        __try {
+            *reinterpret_cast<volatile T*>(address) = value;
+            VirtualProtect(reinterpret_cast<LPVOID>(address), sizeof(T), oldProtect, &oldProtect);
+            return true;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            VirtualProtect(reinterpret_cast<LPVOID>(address), sizeof(T), oldProtect, &oldProtect);
+            return false;
+        }
+    }
+
+    // GTA III v1.0 & v1.1 CPopulation::MaxNumberOfPedsInUse & PedDensityMultiplier addresses
+    constexpr uintptr_t ADDR_MAX_PEDS_V10 = 0x005F6008;
+    constexpr uintptr_t ADDR_MAX_PEDS_V11 = 0x005F5ED8;
+    constexpr uintptr_t ADDR_PED_DENS_V10 = 0x005F601C;
+    constexpr uintptr_t ADDR_PED_DENS_V11 = 0x005F5EEC;
+    constexpr uintptr_t ADDR_REMOVE_PED_V10 = 0x004F4FB0;
+    constexpr uintptr_t ADDR_REMOVE_PED_V11 = 0x004F50B0;
+
+    uintptr_t g_resolvedMaxPedsAddr = 0;
+    uintptr_t g_resolvedPedDensAddr = 0;
+
+    using RemovePedFn = void(__cdecl*)(void* pPed);
+    RemovePedFn g_origRemovePed = nullptr;
+    BYTE g_trampoline[16] = {};
+    bool g_removePedHooked = false;
+
+    void __cdecl Hooked_RemovePed(void* pPed) {
+        if (pPed) {
+            // CEntity -> CPlaceable::m_matrix.pos (offset 0x34 in GTA III)
+            float x = 0.0f, y = 0.0f;
+            uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
+            if (SafeReadMemory(base + 0x34, x) && SafeReadMemory(base + 0x38, y)) {
+                if (x >= -2048.0f && x <= 2048.0f && y >= -2048.0f && y <= 2048.0f) {
+                    auto& core = LibertyLifeCore::Instance();
+                    core.GetGhostPool().DespawnAndStore(
+                        x, y,
+                        ARCHETYPE_CIVILIAN_MALE,
+                        static_cast<uint8_t>(core.GetScheduler().GetCurrentPhase()),
+                        101
+                    );
+                }
+            }
+        }
+        if (g_origRemovePed) {
+            g_origRemovePed(pPed);
+        }
+    }
+
+    void InstallRemovePedHook() {
+        if (g_removePedHooked) return;
+
+        // Detect v1.1 or v1.0 RemovePed prologue
+        uintptr_t targetAddr = 0;
+        BYTE b11 = 0, b10 = 0;
+        if (SafeReadMemory(ADDR_REMOVE_PED_V11, b11) && (b11 == 0x56 || b11 == 0x53 || b11 == 0x55)) {
+            targetAddr = ADDR_REMOVE_PED_V11;
+        } else if (SafeReadMemory(ADDR_REMOVE_PED_V10, b10) && (b10 == 0x56 || b10 == 0x53 || b10 == 0x55)) {
+            targetAddr = ADDR_REMOVE_PED_V10;
+        }
+        if (targetAddr == 0) return;
+
+        // Build 5-byte trampoline + JMP back
+        DWORD oldProt = 0;
+        VirtualProtect(g_trampoline, sizeof(g_trampoline), PAGE_EXECUTE_READWRITE, &oldProt);
+        std::memcpy(g_trampoline, reinterpret_cast<void*>(targetAddr), 5);
+        g_trampoline[5] = 0xE9; // JMP rel32
+        int32_t jmpBackRel = static_cast<int32_t>((targetAddr + 5) - (reinterpret_cast<uintptr_t>(g_trampoline) + 10));
+        std::memcpy(&g_trampoline[6], &jmpBackRel, 4);
+        g_origRemovePed = reinterpret_cast<RemovePedFn>(static_cast<void*>(g_trampoline));
+
+        // Write 5-byte E9 JMP detour at targetAddr
+        DWORD targetOldProt = 0;
+        if (VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, PAGE_EXECUTE_READWRITE, &targetOldProt)) {
+            BYTE patch[5] = { 0xE9, 0, 0, 0, 0 };
+            int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&Hooked_RemovePed) - (targetAddr + 5));
+            std::memcpy(&patch[1], &rel, 4);
+            std::memcpy(reinterpret_cast<void*>(targetAddr), patch, 5);
+            VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, targetOldProt, &targetOldProt);
+            g_removePedHooked = true;
+        }
+    }
+
+    void ApplyDynamicPopulationCap(uint32_t targetLoad) {
+        if (g_resolvedMaxPedsAddr == 0) {
+            int32_t val11 = 0, val10 = 0;
+            if (SafeReadMemory(ADDR_MAX_PEDS_V11, val11) && val11 >= 10 && val11 <= 100) {
+                g_resolvedMaxPedsAddr = ADDR_MAX_PEDS_V11;
+            } else if (SafeReadMemory(ADDR_MAX_PEDS_V10, val10) && val10 >= 10 && val10 <= 100) {
+                g_resolvedMaxPedsAddr = ADDR_MAX_PEDS_V10;
+            }
+        }
+        if (g_resolvedMaxPedsAddr != 0) {
+            SafeWriteMemory(g_resolvedMaxPedsAddr, static_cast<int32_t>(targetLoad));
+        }
+
+        if (g_resolvedPedDensAddr == 0) {
+            float d11 = 0.0f, d10 = 0.0f;
+            if (SafeReadMemory(ADDR_PED_DENS_V11, d11) && d11 >= 0.2f && d11 <= 10.0f) {
+                g_resolvedPedDensAddr = ADDR_PED_DENS_V11;
+            } else if (SafeReadMemory(ADDR_PED_DENS_V10, d10) && d10 >= 0.2f && d10 <= 10.0f) {
+                g_resolvedPedDensAddr = ADDR_PED_DENS_V10;
+            }
+        }
+        if (g_resolvedPedDensAddr != 0) {
+            float mult = static_cast<float>(targetLoad) / 25.0f;
+            if (mult < 0.4f) mult = 0.4f;
+            if (mult > 4.0f) mult = 4.0f;
+            SafeWriteMemory(g_resolvedPedDensAddr, mult);
+        }
+    }
+}
 
 LibertyLifeCore& LibertyLifeCore::Instance() {
     static LibertyLifeCore s_instance;
@@ -1711,8 +2195,9 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
     m_districtManager.InitializeDefaultDistricts();
     m_districtManager.InitializeStreetCorridors();
 
-    // 2. Initialize ghost pedestrian pool with dynamic crowd scaling
-    size_t citizensToSeed = m_config.ghostPoolCapacity > 0 ? m_config.ghostPoolCapacity : 1024;
+    // 2. Initialize ghost pedestrian pool with per-island budget (200 3D + 600 2D = 800)
+    size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
+    size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
     m_ghostPool.InitializeDefaultCitizens(m_districtManager.GetDefaultWaypoints(), citizensToSeed);
 
     m_initialized = true;
@@ -1724,20 +2209,92 @@ void LibertyLifeCore::Shutdown() {
     m_initialized = false;
 }
 
+void LibertyLifeCore::SyncLiveGameState() {
+    // 1. Sync in-game clock if running inside gta3.exe
+    uint8_t gameHour = 0;
+    uint8_t gameMinute = 0;
+    if (SafeReadMemory(GTA3Engine::ADDR_GAME_HOURS, gameHour) &&
+        SafeReadMemory(GTA3Engine::ADDR_GAME_MINUTES, gameMinute)) {
+        if (gameHour < 24 && gameMinute < 60) {
+            m_scheduler.SyncWithEngine(gameHour, gameMinute, m_scheduler.GetDayOfWeek());
+        }
+    }
+
+    // 2. Read live player/camera coordinates
+    float camX = 0.0f, camY = 0.0f, camZ = 0.0f;
+    if (SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, camX) &&
+        SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, camY) &&
+        SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Z, camZ)) {
+        // Sanity check world bounds
+        if (camX >= -3000.0f && camX <= 3000.0f && camY >= -3000.0f && camY <= 3000.0f) {
+            const StreetCorridor* street = m_districtManager.FindStreetByPoint(camX, camY, camZ);
+            uint32_t targetLoad = m_districtManager.CalculateDynamicStreetLoad(
+                street,
+                m_scheduler.GetCurrentPhase(),
+                m_scheduler.IsWeekend()
+            );
+
+            const char* streetName = street ? street->name : "Liberty City";
+            if (std::strcmp(streetName, m_currentStreetName) != 0 || targetLoad != m_currentTargetStreetLoad) {
+                m_currentStreetName = streetName;
+                m_currentTargetStreetLoad = targetLoad;
+                ApplyDynamicPopulationCap(targetLoad);
+                if (g_resolvedMaxPedsAddr != 0) {
+                    InstallRemovePedHook();
+                }
+            }
+
+            m_activeIsland = DetectActiveIsland(camX, camY);
+
+            // 95m / 115m Hysteresis bubble maintenance + 10 Hz reconstitution
+            m_ghostPool.DeallocateBeyondHysteresis(camX, camY);
+            std::vector<GhostPedestrian16> pedsToSpawn;
+            m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
+
+            // Periodic live status log (~every 2 seconds at 10 Hz)
+            static uint32_t s_logCounter = 0;
+            if ((++s_logCounter % 20) == 1) {
+                std::ofstream status("LibertyLife_Status.log", std::ios::trunc);
+                if (status.is_open()) {
+                    status << "Island: " << GetIslandName(m_activeIsland) << "\n"
+                           << "Street: " << m_currentStreetName << "\n"
+                           << "TargetLoad: " << m_currentTargetStreetLoad << "\n"
+                           << "3D_Bubble: " << m_ghostPool.GetReconstitutedCount() << " / " << m_config.island3DBudget << "\n"
+                           << "2D_Tracked: " << m_ghostPool.GetTracked2DCount() << " / " << m_config.island2DBudget << "\n"
+                           << "Classes: Working=" << m_ghostPool.GetWorkingClassCount()
+                           << " | Standby=" << m_ghostPool.GetStandbyClassCount() << "\n"
+                           << "WatchdogRecycled: " << m_ghostPool.GetRecycledTimeoutCount()
+                           << " | HubEntries: " << m_ghostPool.GetHubDespawnCount() << "\n"
+                           << "CamPos: (" << camX << ", " << camY << ", " << camZ << ")\n"
+                           << "Clock: " << static_cast<int>(m_scheduler.GetHour()) << ":"
+                           << static_cast<int>(m_scheduler.GetMinute()) << " (" << m_scheduler.GetDayName() << ")\n"
+                           << "MaxPedsAddr: 0x" << std::hex << g_resolvedMaxPedsAddr << "\n"
+                           << "PedDensAddr: 0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n";
+                }
+            }
+        }
+    }
+}
+
 void LibertyLifeCore::OnEngineTick(float deltaSeconds) {
     if (!m_initialized) return;
+
+    TelemetryHUD::Instance().PollToggleKey();
 
     // 1. Advance the Modulo-7 temporal scheduler
     m_scheduler.Update(deltaSeconds);
 
-    // 2. Advance off-screen virtual transit
+    // 2. Sync with live GTA III memory (clock + camera + street load)
+    SyncLiveGameState();
+
+    // 3. Advance off-screen virtual transit
     m_ghostPool.UpdateVirtualTransit(
         deltaSeconds,
         m_scheduler.GetTotalInGameMinutes(),
         m_districtManager.GetDefaultWaypoints()
     );
 
-    // 3. Check for fixed lottery evaluation interval
+    // 4. Check for fixed lottery evaluation interval
     if (m_scheduler.CheckLotteryTrigger(m_config.cPedTurnLNPCLott)) {
         ExecuteLotteryTick();
     }
@@ -1839,13 +2396,16 @@ SchedulePhase TemporalScheduler::GetCurrentPhase() const {
         // 13:30 - 17:00 Afternoon shift
         return PHASE_WORK_AFTERNOON;
     } else if (timeMinutes >= 1020 && timeMinutes < 1170) {
-        // 17:00 - 19:30 Evening egress
+        // 17:00 - 19:30 Evening egress (~18:00 return home)
         return PHASE_EVENING_EGRESS;
-    } else if (timeMinutes >= 1170 && timeMinutes < 1320) {
-        // 19:30 - 22:00 Evening leisure
+    } else if (timeMinutes >= 1170 && timeMinutes < 1290) {
+        // 19:30 - 21:30 Dinner drift (food & diner influx)
+        return PHASE_DINNER_DRIFT;
+    } else if (timeMinutes >= 1290 && timeMinutes < 1350) {
+        // 21:30 - 22:30 Evening leisure
         return PHASE_EVENING_LEISURE;
     } else {
-        // 22:00 - 07:00 Night quiet
+        // 22:30 - 07:00 Night quiet / nightlife
         return PHASE_NIGHT_QUIET;
     }
 }
@@ -1864,8 +2424,9 @@ const char* TemporalScheduler::GetPhaseName() const {
         "Lunchtime Drift (12:00-13:30)",
         "Afternoon Shift (13:30-17:00)",
         "Evening Egress (17:00-19:30)",
-        "Evening Leisure (19:30-22:00)",
-        "Night Quiet (22:00-07:00)",
+        "Dinner Drift (19:30-21:30)",
+        "Evening Leisure (21:30-22:30)",
+        "Night Quiet (22:30-07:00)",
         "Weekend Leisure & Nightlife (+300%)"
     };
     return s_phases[GetCurrentPhase()];
@@ -1904,7 +2465,7 @@ float TemporalScheduler::GetCommercialDensityMultiplier() const {
         return 0.6f;
     }
     SchedulePhase phase = GetCurrentPhase();
-    if (phase == PHASE_LUNCHTIME_DRIFT) {
+    if (phase == PHASE_LUNCHTIME_DRIFT || phase == PHASE_DINNER_DRIFT) {
         return 2.2f; // Crowded sidewalks around diners/shops
     }
     if (phase == PHASE_WORK_MORNING || phase == PHASE_WORK_AFTERNOON) {
@@ -1934,6 +2495,43 @@ bool TemporalScheduler::CheckLotteryTrigger(uint32_t configuredIntervalMs) {
         return true;
     }
     return false;
+}
+
+
+// --------------------------------------------------------------------------------
+// FILE: TelemetryHUD.cpp
+// --------------------------------------------------------------------------------
+
+#include "../include/TelemetryHUD.h"
+#include <windows.h>
+#include <sstream>
+
+TelemetryHUD& TelemetryHUD::Instance() {
+    static TelemetryHUD s_instance;
+    return s_instance;
+}
+
+void TelemetryHUD::PollToggleKey() {
+    bool isDown = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+    if (isDown && !m_prevF9Down) {
+        m_visible = !m_visible;
+    }
+    m_prevF9Down = isDown;
+}
+
+std::string TelemetryHUD::FormatHudOverlay(const TelemetrySnapshot& snap) const {
+    if (!m_visible) return "";
+
+    const char* loadColor = (snap.targetLoadTier >= 100) ? "~g~" :
+                            (snap.targetLoadTier >= 30)  ? "~y~" : "~w~";
+
+    std::ostringstream oss;
+    oss << "~b~LibertyLife ~w~| ~y~" << snap.dayName << " ~w~- " << snap.phaseName << "\n"
+        << "~w~District: ~b~" << snap.districtName << " ~w~| Street: ~w~" << snap.streetName << "\n"
+        << "~w~Load Tier: " << loadColor << snap.targetLoadTier << " peds/street"
+        << " ~w~| Ghost Pool: ~b~" << snap.activeGhostPeds << " ~w~(" << (snap.totalGhostBytes / 1024) << " KB)\n"
+        << "~w~OverDrive: " << (snap.uncappedActive ? "~r~UNCAPPED_ACTIVE" : "~g~SAFE_CLAMPED");
+    return oss.str();
 }
 
 
@@ -2143,6 +2741,9 @@ int wmain(int argc, wchar_t* argv[]) {
 #include "../include/OverDrive_Clamping.h"
 #include "../include/OverDrive_Backup.h"
 #include "../include/OverDrive_VEH.h"
+#include "../include/OverDrive_Waiver.h"
+#include "../include/TelemetryHUD.h"
+#include "../include/ArchetypeSpawner.h"
 
 namespace fs = std::filesystem;
 
@@ -2469,6 +3070,101 @@ void Test_PE_LAA_BitFlag() {
     fs::remove(dummyExe);
 }
 
+void Test_Milestones_HUD_Archetype_Waiver() {
+    std::cout << "\n=== [TEST 10] F9 Telemetry HUD, Archetype Spawner & Machine-Salted Waiver ===\n";
+
+    // 1. Telemetry HUD formatting
+    TelemetrySnapshot snap;
+    snap.districtName = "Bedford Point";
+    snap.streetName = "Bedford Point Grand Avenue";
+    snap.targetLoadTier = 100;
+    snap.dayName = "Monday";
+    snap.phaseName = "Lunchtime Drift (12:00-13:30)";
+    snap.activeGhostPeds = 1024;
+    snap.totalGhostBytes = 1024 * 16;
+    snap.uncappedActive = false;
+
+    TelemetryHUD::Instance().SetVisible(true);
+    std::string hud = TelemetryHUD::Instance().FormatHudOverlay(snap);
+    TEST_ASSERT(hud.find("~b~LibertyLife") != std::string::npos, "Telemetry HUD uses Rockstar ~b~ color token");
+    TEST_ASSERT(hud.find("100 peds/street") != std::string::npos, "Telemetry HUD displays 100 peds/street load tier");
+    TEST_ASSERT(hud.find("SAFE_CLAMPED") != std::string::npos, "Telemetry HUD displays OverDrive safety state");
+
+    // 2. Archetype Spawner model resolution
+    GhostPedestrian16 ghost{};
+    ghost.archetypeID = ARCHETYPE_CIVILIAN_MALE;
+    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_PORTLAND_HARBOR, PHASE_COMMUTE_MORNING) == 48,
+                "Portland Harbor morning commute resolves to Dockworker model (48)");
+    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_TORRINGTON, PHASE_WORK_MORNING) == 34,
+                "Torrington work hours resolve to Corporate Suit model (34)");
+    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_RED_LIGHT_ZONE, PHASE_WEEKEND_LEISURE) == 43,
+                "Red Light weekend leisure resolves to Nightclubber model (43)");
+
+    // 3. Machine-Salted OverDrive_SessionKey Waiver
+    std::string key = OverDriveWaiver::GenerateMachineSessionKey();
+    TEST_ASSERT(key.find("-SESSION") != std::string::npos, "Machine-salted session key generated in XXXX-XXXX-XXXX-SESSION format");
+    TEST_ASSERT(OverDriveWaiver::ValidateSessionKey(key) == true, "Valid machine-salted session key accepted");
+    TEST_ASSERT(OverDriveWaiver::ValidateSessionKey("0000-0000-0000-SESSION") == false, "Forged session key rejected");
+}
+
+void Test_Phase1_IslandBudget_Hysteresis_Timeout() {
+    std::cout << "\n=== [TEST 11] Phase 1: Per-Island 200/600 Budget, 65/35 Split, 95m/115m Hysteresis & Timeout z ===\n";
+
+    // 1. Active Island detection
+    TEST_ASSERT(DetectActiveIsland(1200.0f, -600.0f) == ISLAND_PORTLAND, "Portland coordinates map to ISLAND_PORTLAND");
+    TEST_ASSERT(DetectActiveIsland(200.0f, -800.0f) == ISLAND_STAUNTON, "Staunton coordinates map to ISLAND_STAUNTON");
+    TEST_ASSERT(DetectActiveIsland(-900.0f, 100.0f) == ISLAND_SHORESIDE, "Shoreside coordinates map to ISLAND_SHORESIDE");
+
+    // 2. Per-island 800-citizen budget (200 3D / 600 2D) & 65/35 Working vs Standby ratio
+    SpatialDistrictManager mgr;
+    GhostPedestrianPool pool;
+    pool.InitializeDefaultCitizens(mgr.GetDefaultWaypoints(), GhostPedestrianPool::ISLAND_TOTAL_BUDGET);
+    TEST_ASSERT(pool.GetActiveCount() == 800, "Active island pool seeded with 800 citizens (200 3D + 600 2D budget)");
+    TEST_ASSERT(pool.GetWorkingClassCount() == 520, "Exactly 65% (520 / 800) assigned to Working Class");
+    TEST_ASSERT(pool.GetStandbyClassCount() == 280, "Exactly 35% (280 / 800) assigned to Standby Class");
+
+    // 3. 95m / 115m Hysteresis ring test
+    std::vector<TransitNode> localNodes = {
+        { 1, 0.0f, 0.0f, 10.0f, DISTRICT_BEDFORD_POINT },
+        { 2, 100.0f, 0.0f, 10.0f, DISTRICT_BEDFORD_POINT }
+    };
+    GhostPedestrianPool hPool;
+    hPool.InitializeDefaultCitizens(localNodes, 10);
+    // Move all peds to (0, 0) and test player at 80m (inside 95m -> reconstitute)
+    for (size_t i = 0; i < 10; ++i) {
+        auto* p = hPool.GetPed(i);
+        p->currentX = CompressCoord(0.0f);
+        p->currentY = CompressCoord(0.0f);
+    }
+    std::vector<GhostPedestrian16> spawned;
+    hPool.CheckReconstitution(80.0f, 0.0f, 200, spawned);
+    TEST_ASSERT(hPool.GetReconstitutedCount() == 10, "Peds within 95m reconstitute to 3D");
+
+    // Player moves to 105m (inside 95m-115m hysteresis buffer -> remain 3D, no flicker)
+    size_t deallocMid = hPool.DeallocateBeyondHysteresis(105.0f, 0.0f);
+    TEST_ASSERT(deallocMid == 0 && hPool.GetReconstitutedCount() == 10, "Peds at 105m remain 3D inside 95m/115m hysteresis buffer");
+
+    // Player moves to 125m (beyond 115m -> convert back to 2D)
+    size_t deallocFar = hPool.DeallocateBeyondHysteresis(125.0f, 0.0f);
+    TEST_ASSERT(deallocFar == 10 && hPool.GetReconstitutedCount() == 0, "Peds beyond 115m cleanly deallocate back to 2D");
+
+    // 4. Per-stretch predetermined timeout z watchdog test
+    std::vector<TransitNode> farNodes = {
+        { 1, 0.0f, 0.0f, 10.0f, DISTRICT_PORTLAND_HARBOR },
+        { 2, 1000.0f, 0.0f, 10.0f, DISTRICT_PORTLAND_HARBOR }
+    };
+    GhostPedestrianPool tPool;
+    tPool.InitializeDefaultCitizens(farNodes, 4);
+    // Force stretch timeout to 15s and simulate stuck ped for 20s
+    for (size_t i = 0; i < 4; ++i) {
+        auto* p = tPool.GetPed(i);
+        p->stretchTimeoutSec = 15;
+        p->departureTime = 0;
+    }
+    tPool.UpdateVirtualTransit(20.0f, 10, farNodes);
+    TEST_ASSERT(tPool.GetRecycledTimeoutCount() > 0, "Per-stretch timeout z watchdog recycled stuck off-screen NPCs");
+}
+
 int main() {
     std::cout << "====================================================================\n";
     std::cout << "  LibertyLife & OverDrive Runtime Subsystem Test Harness\n";
@@ -2484,6 +3180,8 @@ int main() {
     Test_OverDrive_BackupGatekeeper();
     Test_OverDrive_VEH_ForensicLog();
     Test_PE_LAA_BitFlag();
+    Test_Milestones_HUD_Archetype_Waiver();
+    Test_Phase1_IslandBudget_Hysteresis_Timeout();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("

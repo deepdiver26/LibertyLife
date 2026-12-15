@@ -1,4 +1,5 @@
 #include "../include/LibertyLife.h"
+#include "../include/TelemetryHUD.h"
 #include <windows.h>
 #include <vector>
 #include <fstream>
@@ -152,8 +153,9 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
     m_districtManager.InitializeDefaultDistricts();
     m_districtManager.InitializeStreetCorridors();
 
-    // 2. Initialize ghost pedestrian pool with dynamic crowd scaling
-    size_t citizensToSeed = m_config.ghostPoolCapacity > 0 ? m_config.ghostPoolCapacity : 1024;
+    // 2. Initialize ghost pedestrian pool with per-island budget (200 3D + 600 2D = 800)
+    size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
+    size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
     m_ghostPool.InitializeDefaultCitizens(m_districtManager.GetDefaultWaypoints(), citizensToSeed);
 
     m_initialized = true;
@@ -200,17 +202,27 @@ void LibertyLifeCore::SyncLiveGameState() {
                 }
             }
 
-            // Reconstitute nearby ghost pedestrians up to the dynamic street quota
+            m_activeIsland = DetectActiveIsland(camX, camY);
+
+            // 95m / 115m Hysteresis bubble maintenance + 10 Hz reconstitution
+            m_ghostPool.DeallocateBeyondHysteresis(camX, camY);
             std::vector<GhostPedestrian16> pedsToSpawn;
             m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
 
-            // Periodic live status log (~every 2 seconds)
+            // Periodic live status log (~every 2 seconds at 10 Hz)
             static uint32_t s_logCounter = 0;
-            if ((++s_logCounter % 40) == 1) {
+            if ((++s_logCounter % 20) == 1) {
                 std::ofstream status("LibertyLife_Status.log", std::ios::trunc);
                 if (status.is_open()) {
-                    status << "Street: " << m_currentStreetName << "\n"
+                    status << "Island: " << GetIslandName(m_activeIsland) << "\n"
+                           << "Street: " << m_currentStreetName << "\n"
                            << "TargetLoad: " << m_currentTargetStreetLoad << "\n"
+                           << "3D_Bubble: " << m_ghostPool.GetReconstitutedCount() << " / " << m_config.island3DBudget << "\n"
+                           << "2D_Tracked: " << m_ghostPool.GetTracked2DCount() << " / " << m_config.island2DBudget << "\n"
+                           << "Classes: Working=" << m_ghostPool.GetWorkingClassCount()
+                           << " | Standby=" << m_ghostPool.GetStandbyClassCount() << "\n"
+                           << "WatchdogRecycled: " << m_ghostPool.GetRecycledTimeoutCount()
+                           << " | HubEntries: " << m_ghostPool.GetHubDespawnCount() << "\n"
                            << "CamPos: (" << camX << ", " << camY << ", " << camZ << ")\n"
                            << "Clock: " << static_cast<int>(m_scheduler.GetHour()) << ":"
                            << static_cast<int>(m_scheduler.GetMinute()) << " (" << m_scheduler.GetDayName() << ")\n"
@@ -224,6 +236,8 @@ void LibertyLifeCore::SyncLiveGameState() {
 
 void LibertyLifeCore::OnEngineTick(float deltaSeconds) {
     if (!m_initialized) return;
+
+    TelemetryHUD::Instance().PollToggleKey();
 
     // 1. Advance the Modulo-7 temporal scheduler
     m_scheduler.Update(deltaSeconds);

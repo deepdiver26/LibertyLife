@@ -12,9 +12,9 @@ struct GhostPedestrian16 {
     uint16_t targetNodeID;      // Destination routing waypoint ID (2 bytes)
     uint8_t  archetypeID;       // Model identifier (e.g., Dockworker, Suit, Mob) (1 byte)
     uint8_t  schedulePhase;     // Active block within the Modulo-7 calendar (1 byte)
-    uint32_t departureTime;     // In-game timestamp tracking journey start (4 bytes)
-    uint16_t transitFlags;      // Bitfield: [Walking | WaitingBus | Subway | ShiftComplete] (2 bytes)
-    uint16_t reservedPadding;   // Alignment padding to guarantee exact 16-byte footprint (2 bytes)
+    uint32_t departureTime;     // Sim timestamp (seconds) when current stretch started (4 bytes)
+    uint16_t transitFlags;      // Bitfield: [Walking | WaitingBus | Subway | ShiftComplete | WorkingClass] (2 bytes)
+    uint16_t stretchTimeoutSec; // Predetermined per-stretch timeout z in seconds (2 bytes)
 };
 #pragma pack(pop)
 
@@ -74,29 +74,65 @@ struct TransitNode {
     uint8_t districtId;
 };
 
-// Ghost Pedestrian Pool Manager with dynamic crowd support
+// Liberty City Island Partitioning
+enum IslandID : uint8_t {
+    ISLAND_PORTLAND  = 0, // Eastern island (X >= 600)
+    ISLAND_STAUNTON  = 1, // Central island (-400 <= X < 600)
+    ISLAND_SHORESIDE = 2  // Western island (X < -400)
+};
+
+inline IslandID DetectActiveIsland(float x, float /*y*/) {
+    if (x >= 600.0f) return ISLAND_PORTLAND;
+    if (x >= -400.0f) return ISLAND_STAUNTON;
+    return ISLAND_SHORESIDE;
+}
+
+inline const char* GetIslandName(IslandID island) {
+    switch (island) {
+    case ISLAND_PORTLAND:  return "Portland";
+    case ISLAND_STAUNTON:  return "Staunton Island";
+    case ISLAND_SHORESIDE: return "Shoreside Vale";
+    default:               return "Liberty City";
+    }
+}
+
+// Ghost Pedestrian Pool Manager with per-island budget & 95m/115m hysteresis
 class GhostPedestrianPool {
 public:
-    static constexpr size_t MAX_GHOST_PEDS = 4096;        // Expanded virtual citizen pool
-    static constexpr float RECONSTITUTION_RADIUS = 85.0f; // Distance in meters to reconstitute full ped
-    static constexpr float DESPAWN_RADIUS        = 110.0f;
+    static constexpr size_t MAX_GHOST_PEDS       = 4096;
+    static constexpr size_t ISLAND_3D_BUDGET     = 200;   // Max visible 3D peds in 95m/115m bubble
+    static constexpr size_t ISLAND_2D_BUDGET     = 600;   // Off-screen 2D tracked peds on active island
+    static constexpr size_t ISLAND_TOTAL_BUDGET  = ISLAND_3D_BUDGET + ISLAND_2D_BUDGET; // 800 citizens
+    static constexpr float RECONSTITUTION_RADIUS = 95.0f; // 2D -> 3D entry threshold (meters)
+    static constexpr float DESPAWN_RADIUS        = 115.0f;// 3D -> 2D exit threshold (20m hysteresis)
+    static constexpr float HUB_ENTRY_RADIUS      = 3.5f;  // Despawn cleanly into building hub (meters)
+
+    static uint16_t CalculateStretchTimeoutSeconds(float stretchLengthMeters);
 
     GhostPedestrianPool();
     ~GhostPedestrianPool() = default;
 
-    void InitializeDefaultCitizens(const std::vector<TransitNode>& nodes, size_t totalCitizens = 1024);
+    void InitializeDefaultCitizens(const std::vector<TransitNode>& nodes, size_t totalCitizens = ISLAND_TOTAL_BUDGET);
     size_t GetActiveCount() const;
+    size_t GetReconstitutedCount() const;
+    size_t GetTracked2DCount() const;
+    size_t GetWorkingClassCount() const;
+    size_t GetStandbyClassCount() const;
+    uint32_t GetRecycledTimeoutCount() const { return m_recycledTimeoutCount; }
+    uint32_t GetHubDespawnCount() const { return m_hubDespawnCount; }
+
     GhostPedestrian16* GetPed(size_t index);
     const GhostPedestrian16* GetPed(size_t index) const;
 
-    // Simulation tick for off-screen transit
+    // Simulation tick for off-screen transit (including per-stretch timeout z watchdog)
     void UpdateVirtualTransit(float deltaRealSeconds, uint32_t currentInGameMinutes, const std::vector<TransitNode>& nodes);
 
-    // Dynamic density reconstitution with target street load clamping
+    // 95m / 115m hysteresis bubble transitions
     size_t CheckReconstitution(float playerX, float playerY, uint32_t targetStreetLoad, std::vector<GhostPedestrian16>& outPedsToSpawn);
+    size_t DeallocateBeyondHysteresis(float playerX, float playerY);
     bool DespawnAndStore(float worldX, float worldY, uint8_t archetype, uint8_t schedulePhase, uint16_t targetNode);
 
-    // Dynamic crowd injection for popular streets (e.g. 100 people per open avenue)
+    // Dynamic crowd injection / spatial query
     size_t CountPedsInRadius(float centerX, float centerY, float radiusMeters) const;
 
     // Serialization helper
@@ -104,4 +140,7 @@ public:
 
 private:
     std::vector<GhostPedestrian16> m_pool;
+    float m_simClockSeconds = 0.0f;
+    uint32_t m_recycledTimeoutCount = 0;
+    uint32_t m_hubDespawnCount = 0;
 };

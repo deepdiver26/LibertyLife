@@ -22,6 +22,7 @@ class LibertyLifeCore {
 public:
     static LibertyLifeCore& Instance();
 
+    void SetConfig(const LibertyLifeConfig& config) { m_config = config; }
     bool Initialize(HMODULE hModule);
     void Shutdown();
 
@@ -32,6 +33,7 @@ public:
     void SyncLiveGameState();
     uint32_t GetCurrentTargetStreetLoad() const { return m_currentTargetStreetLoad; }
     const char* GetCurrentStreetName() const { return m_currentStreetName; }
+    IslandID GetActiveIsland() const { return m_activeIsland; }
 
     GhostPedestrianPool& GetGhostPool() { return m_ghostPool; }
     TemporalScheduler& GetScheduler() { return m_scheduler; }
@@ -54,4 +56,5 @@ private:
 
     uint32_t m_currentTargetStreetLoad = 35;
     const char* m_currentStreetName = "Liberty City";
+    IslandID m_activeIsland = ISLAND_PORTLAND;
 };

@@ -5,7 +5,7 @@
 
 struct LibertyLifeConfig {
     uint32_t cPedTurnLNPCLott = 300000;    // 5 minutes (300,000 ms) default
-    uint32_t ghostPoolCapacity = 1024;     // Expanded ghost pool (supports up to 4096)
+    uint32_t ghostPoolCapacity = 800;      // Per-island budget: 200 3D + 600 2D tracked
     bool     overDriveSafeMode = true;     // Safe clamping mode
     bool     uncappedActive = false;       // Phase 3 uncapped flag
     std::string sessionKey = "";           // Machine-salted waiver key
@@ -13,7 +13,9 @@ struct LibertyLifeConfig {
     std::string logFilePath = "OverDrive.log";
     float    pedDensityMultiplier = 1.0f;
 
-    // Dynamic Street Load Configuration
+    // Per-Island & Dynamic Street Load Configuration
+    uint32_t island3DBudget = 200;         // Max visible 3D peds in 95m/115m bubble
+    uint32_t island2DBudget = 600;         // Off-screen 2D tracked peds on active island
     bool     dynamicStreetDensity = true;  // Scale density per street openness/popularity
     uint32_t popularStreetTargetLoad = 100;// 100 people per popular/open avenue
     uint32_t standardRoadTargetLoad  = 35; // 35 people for normal streets
