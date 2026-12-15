@@ -139,6 +139,10 @@ namespace {
     bool g_addPedHooked = false;
     uint64_t g_addPedCalls = 0;
     uint64_t g_addPedOverridden = 0;
+    uint64_t g_addPedObjectivesSet = 0;
+
+    struct Vec3 { float x, y, z; };
+    using SetObjectiveVecFn = void(__thiscall*)(void* pPed, int objective, Vec3 dest);
 
     bool IsModelLoadedInStreaming(uint32_t modelId) {
         if (modelId >= 200) return false;
@@ -147,25 +151,51 @@ namespace {
             return false;
         }
         uint8_t loadState = 0;
-        // CStreamingInfo size = 0x14, m_nLoadState offset = 0x08 (1 = LOADSTATE_LOADED)
         if (!SafeReadMemory(baseArr + (modelId * 0x14u) + 0x08u, loadState)) {
             return false;
         }
         return (loadState == 1);
     }
 
-    void* __cdecl Hooked_AddPed(int pedType, uint32_t modelIndex, const float* coors) {
-        g_addPedCalls++;
+    Vec3 ResolveScheduledDestination(IslandID island, SchedulePhase phase, uint64_t seq) {
+        if (island == ISLAND_STAUNTON) {
+            if (phase == PHASE_LUNCHTIME_DRIFT || phase == PHASE_DINNER_DRIFT) {
+                return { 100.0f, -400.0f, 28.0f }; // Bedford Point Plaza
+            }
+            return { 250.0f, -1200.0f, 22.0f }; // Torrington Financial Plaza
+        }
+        if (island == ISLAND_SHORESIDE) {
+            return { -900.0f, 100.0f, 30.0f };
+        }
+        // Portland flows:
+        if (phase == PHASE_COMMUTE_MORNING || phase == PHASE_WORK_MORNING || phase == PHASE_WORK_AFTERNOON) {
+            return (seq % 2 == 0) ? Vec3{ 1250.0f, -800.0f, 15.0f } : Vec3{ 1400.0f, -650.0f, 14.0f }; // Portland Harbor Docks
+        }
+        if (phase == PHASE_LUNCHTIME_DRIFT || phase == PHASE_DINNER_DRIFT) {
+            return (seq % 2 == 0) ? Vec3{ 950.0f, -700.0f, 16.0f } : Vec3{ 1050.0f, -800.0f, 15.0f }; // Chinatown
+        }
+        if (phase == PHASE_EVENING_EGRESS) {
+            return (seq % 2 == 0) ? Vec3{ 1300.0f, -450.0f, 40.0f } : Vec3{ 900.0f, -350.0f, 25.0f }; // Saint Mark's / Hepburn Heights
+        }
+        return { 850.0f, -600.0f, 18.0f }; // Red Light Promenade (night / weekend)
+    }
 
-        // Only override ambient civilian spawns (4 = CIVMALE, 5 = CIVFEMALE)
-        if ((pedType == 4 || pedType == 5) && coors != nullptr) {
+    void* __cdecl Hooked_AddPed(int pedType, uint32_t modelIndex, const float* coors) {
+        uint64_t seq = ++g_addPedCalls;
+
+        bool isAmbientCiv = (pedType == 4 || pedType == 5);
+        SchedulePhase phase = PHASE_COMMUTE_MORNING;
+        IslandID island = ISLAND_PORTLAND;
+
+        if (isAmbientCiv && coors != nullptr) {
             float x = 0.0f, y = 0.0f, z = 0.0f;
             if (SafeReadMemory(reinterpret_cast<uintptr_t>(coors), x) &&
                 SafeReadMemory(reinterpret_cast<uintptr_t>(coors) + 4, y) &&
                 SafeReadMemory(reinterpret_cast<uintptr_t>(coors) + 8, z)) {
                 auto& core = LibertyLifeCore::Instance();
                 DistrictID dist = core.GetDistricts().GetDistrictID(x, y, z);
-                SchedulePhase phase = core.GetScheduler().GetCurrentPhase();
+                phase = core.GetScheduler().GetCurrentPhase();
+                island = DetectActiveIsland(x, y);
 
                 GhostPedestrian16 ghost{};
                 ghost.archetypeID = (pedType == 5) ? ARCHETYPE_CIVILIAN_FEMALE : ARCHETYPE_CIVILIAN_MALE;
@@ -178,7 +208,18 @@ namespace {
             }
         }
 
-        return g_origAddPed ? g_origAddPed(pedType, modelIndex, coors) : nullptr;
+        void* pSpawnedPed = g_origAddPed ? g_origAddPed(pedType, modelIndex, coors) : nullptr;
+
+        // 65% Working Class get steered to their scheduled destination hub; 35% Standby roam locally
+        if (pSpawnedPed != nullptr && isAmbientCiv && (seq % 100) < 65) {
+            uintptr_t setObjAddr = g_isVersion11 ? GTA3Engine::ADDR_SET_OBJECTIVE_V11 : GTA3Engine::ADDR_SET_OBJECTIVE_V10;
+            auto setObj = reinterpret_cast<SetObjectiveVecFn>(setObjAddr);
+            Vec3 dest = ResolveScheduledDestination(island, phase, seq);
+            setObj(pSpawnedPed, GTA3Engine::OBJECTIVE_GOTO_AREA_ON_FOOT, dest);
+            g_addPedObjectivesSet++;
+        }
+
+        return pSpawnedPed;
     }
 
     void InstallAddPedHook() {
@@ -446,7 +487,8 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << " | HubEntries: " << m_ghostPool.GetHubDespawnCount() << "\n"
                            << "CamPos           : (" << camX << ", " << camY << ", " << camZ << ")\n"
                            << "Hooks            : AddPed=" << (g_addPedHooked ? "HOOKED" : "PENDING")
-                           << " (Calls=" << g_addPedCalls << ", Overridden=" << g_addPedOverridden << ")"
+                           << " (Calls=" << g_addPedCalls << ", Overridden=" << g_addPedOverridden
+                           << ", Objectives=" << g_addPedObjectivesSet << ")"
                            << " | RemovePed=" << (g_removePedHooked ? "HOOKED" : "PENDING")
                            << " | MaxPedsAddr=0x" << std::hex << g_resolvedMaxPedsAddr
                            << " | PedDensAddr=0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n"

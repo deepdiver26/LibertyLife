@@ -33,6 +33,11 @@ namespace GTA3Engine {
 
     // CStreaming::ms_aInfoForModel pointer
     constexpr uintptr_t ADDR_STREAMING_INFO_PTR = 0x0040A4AD;
+
+    // CPed::SetObjective(eObjective, CVector)
+    constexpr uintptr_t ADDR_SET_OBJECTIVE_V10  = 0x004D8A90;
+    constexpr uintptr_t ADDR_SET_OBJECTIVE_V11  = 0x004D8B30;
+    constexpr int       OBJECTIVE_GOTO_AREA_ON_FOOT = 21;
 }
 
 class LibertyLifeCore {
