@@ -282,6 +282,7 @@ void LibertyLifeCore::SyncLiveGameState() {
             size_t reconstitutedThisTick = m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
             m_ghostPool.EvaluateWhiskerRaycasts();
 
+#ifndef LIBERTYLIFE_NO_TELEMETRY
             // Periodic live status log (~every 2 seconds at 10 Hz)
             static uint32_t s_logCounter = 0;
             static std::string s_cachedMission = ReadLatestSavedMissionInfo();
@@ -434,6 +435,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                     }
                 }
             }
+#endif
         }
     }
 }

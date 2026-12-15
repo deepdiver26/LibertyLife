@@ -83,7 +83,9 @@ static void OnPluginAttach(HMODULE hModule) {
     OverDriveVEH::SetTelemetry(telemetry);
 
     // 6. Initialize LibertyLife Core Simulation Loops & Process Telemetry
+#ifndef LIBERTYLIFE_NO_TELEMETRY
     ProcessTelemetry::Instance().OnSessionStart(telemetry.laaEnabled);
+#endif
     LibertyLifeCore::Instance().SetConfig(config);
     LibertyLifeCore::Instance().Initialize(hModule);
 
@@ -98,7 +100,9 @@ static void OnPluginDetach() {
         g_workerThread.join();
     }
     LibertyLifeCore::Instance().Shutdown();
+#ifndef LIBERTYLIFE_NO_TELEMETRY
     ProcessTelemetry::Instance().OnSessionEnd();
+#endif
     OverDriveVEH::UninstallHandler();
 }
 

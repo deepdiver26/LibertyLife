@@ -49,6 +49,27 @@ target_link_libraries(LibertyLife PRIVATE
     psapi
 )
 
+# 1b. LibertyLife_Release.asi (Production build: no telemetry logging, minor crash logger only)
+add_library(LibertyLife_Release SHARED
+    src/DllMain.cpp
+    ${CORE_SOURCES}
+)
+
+set_target_properties(LibertyLife_Release PROPERTIES
+    PREFIX ""
+    SUFFIX ".asi"
+    OUTPUT_NAME "LibertyLife_Release"
+)
+
+target_compile_definitions(LibertyLife_Release PRIVATE LIBERTYLIFE_NO_TELEMETRY=1)
+
+target_link_libraries(LibertyLife_Release PRIVATE
+    kernel32
+    user32
+    advapi32
+    psapi
+)
+
 # 2. ApplyLAA.exe (Standalone 4GB PE Header Patcher)
 add_executable(ApplyLAA
     tools/ApplyLAA.cpp

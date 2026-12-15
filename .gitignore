@@ -2,6 +2,7 @@
 build/
 *.exe
 *.asi
+!releases/**/*.asi
 *.dll
 *.lib
 *.exp
