@@ -143,6 +143,104 @@ namespace {
 
     struct Vec3 { float x, y, z; };
     using SetObjectiveVecFn = void(__thiscall*)(void* pPed, int objective, Vec3 dest);
+    using FindNodeClosestFn = int(__thiscall*)(void* pPaths, Vec3 coors, uint8_t nodeType, float distLimit, bool b1, bool b2, bool b3);
+    using ProcessLosFn = bool(__cdecl*)(const Vec3& origin, const Vec3& target, void* outColPoint, void*& outEntity,
+                                        bool buildings, bool vehicles, bool peds, bool objects, bool dummies,
+                                        bool doSeeThrough, bool doCamIgnore);
+
+    using GameProcessFn = void(__cdecl*)();
+    GameProcessFn g_origGameProcess = nullptr;
+    BYTE g_gameProcessTrampoline[24] = {};
+    bool g_gameProcessHooked = false;
+    uint64_t g_mainThreadTicks = 0;
+    uint64_t g_realLosRaycasts = 0;
+    uint64_t g_sidewalkSnaps = 0;
+
+    // Fires real CWorld::ProcessLineOfSight +-30 degree whisker rays on the main thread
+    void FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY) {
+        auto losFn = reinterpret_cast<ProcessLosFn>(GTA3Engine::ADDR_PROCESS_LOS);
+        constexpr float RANGE = 3.0f;
+        constexpr float COS30 = 0.8660254f;
+        constexpr float SIN30 = 0.5f;
+
+        Vec3 leftTarget  = { origin.x + (dirX * COS30 - dirY * SIN30) * RANGE, origin.y + (dirX * SIN30 + dirY * COS30) * RANGE, origin.z + 0.5f };
+        Vec3 rightTarget = { origin.x + (dirX * COS30 + dirY * SIN30) * RANGE, origin.y + (-dirX * SIN30 + dirY * COS30) * RANGE, origin.z + 0.5f };
+        Vec3 rayStart    = { origin.x, origin.y, origin.z + 0.5f };
+
+        BYTE colBuf[128] = {};
+        void* hitEnt = nullptr;
+        losFn(rayStart, leftTarget, colBuf, hitEnt, true, true, false, true, false, false, false);
+        losFn(rayStart, rightTarget, colBuf, hitEnt, true, true, false, true, false, false, false);
+        g_realLosRaycasts += 2;
+    }
+
+    void __cdecl Hooked_GameProcess() {
+        if (g_origGameProcess) {
+            g_origGameProcess();
+        }
+
+        // Main-thread 10 Hz simulation bridge (100 ms throttle)
+        static DWORD s_lastMainTick = 0;
+        DWORD now = GetTickCount();
+        if ((now - s_lastMainTick) >= 100) {
+            s_lastMainTick = now;
+            g_mainThreadTicks++;
+
+            // Safely probe sidewalk node & +-30 deg LOS near player on main thread
+            float camX = 0.0f, camY = 0.0f, camZ = 0.0f;
+            if (SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, camX) &&
+                SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, camY) &&
+                SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Z, camZ) &&
+                (camX != 0.0f || camY != 0.0f)) {
+                void* thePaths = reinterpret_cast<void*>(g_isVersion11 ? GTA3Engine::ADDR_THE_PATHS_V11 : GTA3Engine::ADDR_THE_PATHS_V10);
+                auto findNode = reinterpret_cast<FindNodeClosestFn>(GTA3Engine::ADDR_FIND_NODE_CLOSEST);
+                int nodeIdx = findNode(thePaths, Vec3{ camX, camY, camZ }, 1, 50.0f, false, false, false);
+                if (nodeIdx >= 0) {
+                    g_sidewalkSnaps++;
+                }
+                FireMainThreadWhiskers(Vec3{ camX, camY, camZ }, 0.0f, 1.0f);
+            }
+        }
+    }
+
+    void InstallGameProcessHook() {
+        if (g_gameProcessHooked) return;
+        ResolveGTA3VersionAddresses();
+        if (g_resolvedMaxPedsAddr == 0) return;
+
+        uintptr_t targetAddr = g_isVersion11 ? GTA3Engine::ADDR_GAME_PROCESS_V11 : GTA3Engine::ADDR_GAME_PROCESS_V10;
+        BYTE pro[5] = {};
+        for (int i = 0; i < 5; ++i) {
+            if (!SafeReadMemory(targetAddr + i, pro[i])) return;
+        }
+        // CGame::Process starts with a 5-byte relative CALL (E8 rel32) -> relocate target!
+        if (pro[0] != 0xE8) return;
+
+        int32_t origRel = 0;
+        std::memcpy(&origRel, &pro[1], 4);
+        uintptr_t origCallTarget = (targetAddr + 5) + origRel;
+
+        DWORD oldProt = 0;
+        VirtualProtect(g_gameProcessTrampoline, sizeof(g_gameProcessTrampoline), PAGE_EXECUTE_READWRITE, &oldProt);
+        g_gameProcessTrampoline[0] = 0xE8;
+        int32_t newCallRel = static_cast<int32_t>(origCallTarget - (reinterpret_cast<uintptr_t>(g_gameProcessTrampoline) + 5));
+        std::memcpy(&g_gameProcessTrampoline[1], &newCallRel, 4);
+
+        g_gameProcessTrampoline[5] = 0xE9;
+        int32_t jmpBackRel = static_cast<int32_t>((targetAddr + 5) - (reinterpret_cast<uintptr_t>(g_gameProcessTrampoline) + 10));
+        std::memcpy(&g_gameProcessTrampoline[6], &jmpBackRel, 4);
+        g_origGameProcess = reinterpret_cast<GameProcessFn>(static_cast<void*>(g_gameProcessTrampoline));
+
+        DWORD targetOldProt = 0;
+        if (VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, PAGE_EXECUTE_READWRITE, &targetOldProt)) {
+            BYTE patch[5] = { 0xE9, 0, 0, 0, 0 };
+            int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&Hooked_GameProcess) - (targetAddr + 5));
+            std::memcpy(&patch[1], &rel, 4);
+            std::memcpy(reinterpret_cast<void*>(targetAddr), patch, 5);
+            VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, targetOldProt, &targetOldProt);
+            g_gameProcessHooked = true;
+        }
+    }
 
     bool IsModelLoadedInStreaming(uint32_t modelId) {
         if (modelId >= 200) return false;
@@ -407,6 +505,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                 if (g_resolvedMaxPedsAddr != 0) {
                     InstallRemovePedHook();
                     InstallAddPedHook();
+                    InstallGameProcessHook();
                 }
             }
 
@@ -490,6 +589,10 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << " (Calls=" << g_addPedCalls << ", Overridden=" << g_addPedOverridden
                            << ", Objectives=" << g_addPedObjectivesSet << ")"
                            << " | RemovePed=" << (g_removePedHooked ? "HOOKED" : "PENDING")
+                           << " | GameProcess=" << (g_gameProcessHooked ? "HOOKED" : "PENDING")
+                           << " (MainTicks=" << g_mainThreadTicks
+                           << ", RealLOS=" << g_realLosRaycasts
+                           << ", SidewalkSnaps=" << g_sidewalkSnaps << ")"
                            << " | MaxPedsAddr=0x" << std::hex << g_resolvedMaxPedsAddr
                            << " | PedDensAddr=0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n"
                            << "WhiskerRaycasts  : TotalFired=" << rStats.totalFired
@@ -545,6 +648,10 @@ void LibertyLifeCore::SyncLiveGameState() {
                           << " | RightClear=" << rStats.rightWhiskerClear
                           << " | BothBlockedYield=" << rStats.bothBlockedYield << "\n"
                           << "Hooks & Watchdog: RemovePedCaptured=" << rStats.removePedCaptured
+                          << " | GameProcess=" << (g_gameProcessHooked ? "HOOKED" : "PENDING")
+                          << " (MainTicks=" << g_mainThreadTicks
+                          << ", RealLOS=" << g_realLosRaycasts
+                          << ", SidewalkSnaps=" << g_sidewalkSnaps << ")"
                           << " | WatchdogRecycled=" << m_ghostPool.GetRecycledTimeoutCount()
                           << " | HubEntries=" << m_ghostPool.GetHubDespawnCount() << "\n"
                           << "[FOOTPATH STRETCH BREAKDOWN]\n";

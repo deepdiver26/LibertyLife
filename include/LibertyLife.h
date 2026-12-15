@@ -38,6 +38,14 @@ namespace GTA3Engine {
     constexpr uintptr_t ADDR_SET_OBJECTIVE_V10  = 0x004D8A90;
     constexpr uintptr_t ADDR_SET_OBJECTIVE_V11  = 0x004D8B30;
     constexpr int       OBJECTIVE_GOTO_AREA_ON_FOOT = 21;
+
+    // CGame::Process, CPathFind::ThePaths, CWorld::ProcessLineOfSight
+    constexpr uintptr_t ADDR_GAME_PROCESS_V10   = 0x0048C850;
+    constexpr uintptr_t ADDR_GAME_PROCESS_V11   = 0x0048C950;
+    constexpr uintptr_t ADDR_THE_PATHS_V10      = 0x008F6754;
+    constexpr uintptr_t ADDR_THE_PATHS_V11      = 0x008F690C;
+    constexpr uintptr_t ADDR_FIND_NODE_CLOSEST  = 0x0042CC30;
+    constexpr uintptr_t ADDR_PROCESS_LOS        = 0x004AF970;
 }
 
 class LibertyLifeCore {
