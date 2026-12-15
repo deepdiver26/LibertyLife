@@ -1,113 +1,134 @@
 # LibertyLife — City Simulation Design Model (From Scratch)
 
-> **Status:** Phase 1 Locked & Active Implementation  
-> **Purpose:** Living design document capturing our merged mental model (Phase 1 City Simulation + Total Ambient Rewrite + OverDrive Governance) so nothing is lost as we build.
+> **Status:** Phase 1 Core Complete & Live (`v1.0.6.1`) | Phase 2 & Polish Queued  
+> **Purpose:** Comprehensive, living technical & architectural reference capturing the complete LibertyLife city simulation model, GTA III engine hooks, persistence format, telemetry, and OverDrive runtime governance.
 
 ---
 
 ## 1. Core Vision & Total Ambient Rewrite
-Make Liberty City feel like a **living, breathing city** with real daily rhythms, persistent citizens, and believable street crowds—replacing GTA III's ephemeral camera-cone spawner entirely.
+Make Liberty City feel like a **living, breathing city** with real daily rhythms, persistent citizens, and believable street crowds—replacing GTA III's ephemeral camera-cone spawner without breaking missions or traffic.
 
-* **100% Ambient Population Takeover:** Suppress/override GTA III's vanilla random ped spawning so every ambient citizen on the sidewalk belongs to LibertyLife's simulation.
+* **Ambient Population Takeover:** Hook `CPopulation::AddPed` (`pedType == 4 || 5`, ambient male/female civilians) to override spawned models with district- and schedule-appropriate archetypes (verified loaded via `CStreaming::ms_aInfoForModel`) and steer **65% Working Class** peds toward scheduled district hubs.
+* **Vehicle & Driver Safety (`m_bInVehicle` Guard):** `CPopulation::AddPed` is also used by GTA III's `AddPedInCar` for traffic drivers. Objective assignment (`OBJECTIVE_GOTO_AREA_ON_FOOT`) is deferred to the next `CGame::Process` frame and **skipped** whenever `CPed::m_bInVehicle` (`+0x314`) is non-zero, so drivers stay in their cars.
 * **What GTA III Still Handles:**
   * **Story / Mission-Scripted Peds** (Luigi, Misty, 8-Ball, mission targets) so story progression never breaks.
-  * **Cops, Emergency & Combat Overrides:** When the player punches, shoots, or carjacks a ped, that ped breaks out of its schedule and hands control back to GTA III's combat/flee/wanted AI.
+  * **Cops, Emergency & Combat Overrides:** Carjacking, punching, or shooting hands control back to GTA III's combat/flee/wanted AI.
 
 ---
 
-## 2. Citizen Classes
-The city population is divided into two distinct groups:
+## 2. Citizen Classes & `GhostPedestrian16` Memory Model
+The island population (default **800 tracked citizens per island**) is split into two behavioral classes:
 
-| Class | Share | Behavior |
-|---|---|---|
-| **Working Class** | **65%** | Follows a daily schedule: leaves Residential zones at **07:00** toward Work zones, drifts to food/diner hubs at **Lunch** and **Dinner**, and returns to Residential zones around **18:00 (6 PM)**. |
-| **Standby Class** | **35%** | Non-working / ambient locals. They don't follow a rigid 7–6 commute; they populate neighborhoods, parks, and local streets throughout the day. |
+| Class | Share | Flag | Behavior |
+|---|---|---|---|
+| **Working Class** | **65%** (`520/800`) | `TRANSIT_WORKING_CLASS` | Commutes from Residential zones at **07:00** to Work zones, drifts to Commercial/Food hubs at **Lunch** and **Dinner**, and returns home around **18:00 (6 PM)**. |
+| **Standby Class** | **35%** (`280/800`) | *(unset)* | Non-commuting locals who roam neighborhoods, parks, markets, and nightlife strips throughout the day. |
+
+### Packed 16-Byte Footprint (`GhostPedestrian16`)
+Every off-screen 2D citizen occupies **exactly 16 bytes** (`static_assert(sizeof(GhostPedestrian16) == 16)`):
+
+| Field | Type | Bytes | Purpose |
+|---|---|---|---|
+| `currentX`, `currentY` | `uint16_t × 2` | 4 B | Fixed-point compressed world coordinates across `[-2048.0, +2048.0]` (`< 10 cm` precision) |
+| `targetNodeID` | `uint16_t` | 2 B | Destination footpath/district waypoint ID |
+| `archetypeID` | `uint8_t` | 1 B | Scheduled model archetype (Dockworker, Suit, Mob, Triad, Diablo, Yakuza, Nightclubber, Vendor, Tourist, Civilian) |
+| `schedulePhase` | `uint8_t` | 1 B | Active block in the Modulo-7 daily schedule |
+| `departureTime` | `uint32_t` | 4 B | Simulation timestamp (seconds) when current stretch started |
+| `transitFlags` | `uint16_t` | 2 B | Bitfield (`ACTIVE`, `WALKING`, `WAITING_BUS`, `SUBWAY`, `SHIFT_COMPLETE`, `LEISURE`, `RECONSTITUTED`, `WORKING_CLASS`) |
+| `stretchTimeoutSec` | `uint16_t` | 2 B | Predetermined per-stretch timeout `z` in seconds |
+
+**Total Memory per 800-Citizen Island:** `800 × 16 B = 12,800 bytes` (`12.5 KB`), zero video memory when in 2D state.
 
 ---
 
-## 3. City Zones & Daily Flows
-* **Residential Zones:**
-  * **07:00:** Outflow of Working Class citizens heading to Work zones.
-  * **~18:00 (6 PM):** Inflow of Working Class citizens returning home.
-* **Work Zones:**
-  * **07:00:** Inflow of Working Class citizens.
-  * **~18:00 (6 PM):** Outflow back toward Residential zones.
-* **Food / Diner Hubs:**
-  * **Lunch & Dinner:** Influx of citizens coming to eat.
-* **Nightclub / Nightlife Areas:**
-  * **Night:** Influx of people for nightlife.
+## 3. Modulo-7 Temporal Routine & Zone Flows
+LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours` / `Minutes`) and tracks midnight rollovers (`23 -> 00`) across a **7-day cycle** (`Monday`–`Friday` weekdays vs `Saturday`–`Sunday` weekends).
+
+* **Morning Commute (`07:00`):** Outflow from Residential (`Saint Mark's`, `Hepburn Heights`, `Portland View`, `Cedar Grove`, `Wichita Gardens`) → Industrial/Commercial (`Portland Harbor`, `Trenton`, `Torrington`, `Bedford Point`).
+* **Lunchtime Drift (`12:00`):** Commercial & market surge (`Chinatown`, `Bedford Point`, `Torrington`).
+* **Evening Egress (`18:00`):** Return wave back toward Residential districts.
+* **Dinner Drift & Evening Leisure (`19:30–22:30`):** Restaurant, plaza, park, and nightlife influx (`Red Light District`, `Chinatown`, `Belleville Park`).
+* **Night Quiet (`22:30–07:00`):** Reduced Industrial/Commercial activity; nightlife zones stay active (especially on weekends).
+* **Dynamic Street Openness Scaling:** Open avenues and popular plazas (`Bedford Point Grand Avenue`, `Torrington Financial Plaza`, `Chinatown Market Plaza`, `Red Light Promenade`, `Portland Harbor Cargo Boulevard`, `Belleville Park Promenade`, `Francis International Concourse`) scale up to **100 peds/street** during peak phases, while residential roads (`25–40`) and secluded back-alleys (`10`) scale down proportionally.
 
 ---
 
 ## 4. Phase 1: Background Simulation & Persistence Architecture
-Phase 1 is focused on the **background framework** and **actual visible crowds** on the streets.
 
 ### 4.1 Per-Island Simulation Budget & `95m / 115m` Hysteresis Bubble
-* **Active Island Detection:** Detect which island the player is on (Portland, Staunton, or Shoreside Vale) and apply that island's budget:
-  * **200 visible 3D peds** inside the `95m / 115m` bubble.
-  * **600 tracked 2D peds** moving along footpath stretches across the rest of that island.
-* **Reconstitute (2D → 3D) at `95m`:** Checked at **10 Hz (`100 ms`)** so fast driving streams crowds smoothly without hood pop-in; snapped to the nearest valid sidewalk node.
-* **Deallocate (3D → 2D) at `115m`:** Pedestrians beyond `115m` convert into lightweight **2D `(x, y)` coordinates**—taking **zero video memory** and running at **10–20 Hz** (< 0.1% CPU).
-* The `20m` hysteresis buffer (`95m` vs `115m`) prevents boundary flickering.
+* **Active Island Detection (`DetectActiveIsland`):**
+  * `ISLAND_PORTLAND` (`x >= 450`)
+  * `ISLAND_STAUNTON` (`-450 <= x < 450`)
+  * `ISLAND_SHORESIDE` (`x < -450`)
+* **Per-Island Budget:** **200 visible 3D peds** inside the bubble + **600 tracked 2D peds** across the rest of the active island.
+* **Reconstitute (`2D → 3D`) at `95m`:** Evaluated at **10 Hz (`100 ms`)** and snapped to nearby footpath nodes (`CPathFind::FindNodeClosestToCoors`).
+* **Deallocate (`3D → 2D`) at `115m`:** Peds moving beyond `115m` (or despawned via `CPopulation::RemovePed`) return to `16 B` 2D coordinates. The `20m` hysteresis buffer eliminates boundary pop-in/out flickering.
 
 ### 4.2 Footpath Stretches (`y`) & Predetermined Timeout (`z` seconds)
-* The city is broken into **footpath stretches** (`y`), each with its own **predetermined timeout `z` seconds** calculated per stretch.
-* **Self-Healing:** If an off-screen 2D ped fails to finish stretch `y` within `z` seconds, it is flagged as stuck and its slot/position is recycled to a **fresh candidate NPC**.
+* Each stretch `y` calculates a dynamic timeout:
+  $$z = \max\left(15,\; \left\lfloor \frac{\text{distance}}{1.4\text{ m/s}} + 10\text{s} + 0.5 \right\rfloor\right)$$
+* **Self-Healing Watchdog:** If a 2D ped exceeds `z` seconds without completing stretch `y`, it is flagged stuck and recycled to a fresh candidate NPC (`WatchdogRecycled`).
 
 ### 4.3 Virtual Bus-Stop Fast-Travel
-* **Phase 1:** 2D commuters arriving at a **Bus Stop node** enter `InTransit` and fast-forward to the destination district's stop so `07:00` / `18:00` waves arrive on time.
-* **Phase 2:** Real 3D GTA III buses (`Coach` / `Bus`) pull up to those same stops to physically pick up and drop off waiting peds.
+* **Phase 1:** 2D commuters arriving at a Bus Stop node enter `TRANSIT_WAITING_BUS` / `TRANSIT_SUBWAY` and fast-forward to their destination district stop so `07:00` / `18:00` waves arrive on schedule.
+* **Phase 2:** Real 3D GTA III buses (`Coach` / `Bus`) pull up to those stops to physically board and drop off waiting peds.
 
 ### 4.4 The Ped Brain (3D & 2D) & Hub Entry Despawn
 * **3D Brain (Inside `95m / 115m`):**
-  * **Dual-Whisker `±30°` Raycasts:** When blocked by an obstacle (`Z`), the ped (`O`) fires `+30°` and `-30°` raycasts (`~3.0m` range) to pick the clear side and sidestep around it.
-  * **Car Yielding & Curb-Safe Evasion (Anti-"Jump Into Road" Fix):** Replaces GTA III's notorious panic-dive into oncoming traffic—evasion always biases **away from the road centerline / back onto the sidewalk**, and peds pause at curbs if a vehicle is approaching.
-  * **Player Interaction Override:** Carjacking, punching, or shooting breaks the ped out of its schedule into GTA III's combat/flee AI.
-  * **3D Stuck Watchdog:** If a 3D ped hasn't moved `> 1m` in `2.5s`, nudge it or advance to the next node.
-  * **Hub Entry Despawn (`3.5m`):** Upon arriving within `3.5m` of a Work, Home, or Food destination hub, despawn cleanly into an "indoors" state to avoid awkward doorway pile-ups.
+  * **Dual-Whisker `±30°` Raycasts:** Fires `+30°` and `-30°` checks (`3.0m` range) via `CWorld::ProcessLineOfSight` on the main thread to steer around obstacles (`Z`).
+  * **Curb-Safe Evasion (Anti-"Jump Into Road" Fix):** *(Design target)* Evasion biases away from road centerlines / back onto sidewalks instead of GTA III's panic-dive into oncoming traffic.
+  * **Hub Entry Despawn (`3.5m`):** Arriving within `3.5m` of a destination hub despawns cleanly (`HubEntries`) to avoid doorway pile-ups.
 * **2D Brain (Outside `115m`):**
-  * Pure `(x, y)` vector step along stretch `y` at `~1.4 m/s`, checking `elapsed > z` and schedule transitions (`07:00`, `12:00`, `18:00`, `19:30`, `22:00`).
+  * Lightweight `(x, y)` vector advance at `~1.4 m/s`, checking `elapsed > z` and schedule transitions.
 
 ### 4.5 Debug Verification (`F9` HUD + Live Status)
 * Toggleable `F9` readout showing active **Island**, **`3D: X/200 | 2D: Y/600`**, **Working/Standby** counts, **Schedule Phase**, and **OverDrive** state.
 
 ---
 
-## 5. OverDrive Runtime Governance (Merged from TDD)
-* **Safety Clamping Engine:** Traps `cPedTurnLNPCLott < 100,000 ms`, rewrites `LibertyLife.ini` on disk immediately, and displays the *"Hold off cowboy!"* Win32 Aero modal.
-* **4GB Large Address Aware (LAA):** PE header `IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020)` patched by `ApplyLAA.exe` / installer.
+## 5. OverDrive Runtime Governance
+* **Safety Clamping Engine:** Traps `cPedTurnLNPCLott < 100,000 ms`, immediately rewrites `LibertyLife.ini` on disk, and displays the *"Hold off cowboy!"* Win32 Aero modal.
+* **4GB Large Address Aware (LAA):** `ApplyLAA.exe` sets `IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020)` in `gta3.exe`'s PE header.
 * **Backup Integrity Gatekeeper:** SHA-256 `backup.manifest` verification via `BackupTool.exe`.
-* **VEH Crash Diagnostics (`OverDrive.log`):** Captures `0xC0000005` faults, x86 registers, and faulting module telemetry.
-* **Machine-Salted Waiver (`OverDrive_SessionKey`):** Hardware-salted key gating `OverDrive_UncappedActive = 1`.
+* **VEH Crash Diagnostics (`OverDrive.log`):** Captures `0xC0000005` faults, x86 registers, heap usage, and faulting module/address telemetry.
+* **Machine-Salted Waiver (`OverDrive_SessionKey`):** Hardware-salted `XXXX-XXXX-XXXX-SESSION` key gating `OverDrive_UncappedActive = 1`.
 
 ---
 
-## 6. Phase 2: Passive Animations *(Planned — After Phase 1 is 100% Complete)*
-Once Phase 1's crowds, zone flows, and 100m/2D persistence are solid:
-* Add passive, contextual animations at hubs (e.g., **smoking**, **eating noodles**, loitering outside clubs/diners).
+## 6. Phase 2 & Remaining Roadmap
+* **Phase 2 — Living City Behaviors:**
+  * Passive, contextual animations at hubs (smoking, eating noodles, loitering outside clubs/diners).
+  * Physical 3D GTA III bus service (`Coach` / `Bus`) stopping at bus stops to pick up/drop off commuters.
+* **Remaining Fixes & Polish:**
+  * Carjacking / abandoned vehicle persistence (preventing recently carjacked/parked vehicles from vanishing when turning the camera away).
+  * In-engine curb-safe evasion hook to eliminate sidewalk-to-road panic jumping.
+  * Public README & release packaging featuring `assets/LibertyLifeLogo.png`, `assets/LibertyLifeIndent.png`, and `assets/OverdriveIndent.png`.
 
 ---
 
-## 7. Implemented Engine Hooks, Persistence & Telemetry (`v1.0.0` – `v1.0.6.1`)
+## 7. Implemented Engine Hooks, Map Coverage & Telemetry (`v1.0.0` – `v1.0.6.1`)
 
 ### 7.1 GTA III Main-Thread Engine Hooks (`v1.0` & `v1.1` Verified)
-* **`CGame::Process` Detour (`0x0048C850` v1.0 / `0x0048C950` v1.1):** 5-byte relative `CALL` (`E8`) relocated into `g_gameProcessTrampoline` so simulation ticks run safely on GTA III's main thread.
-* **`CPopulation::AddPed` Detour (`0x004F5290` v1.0 / `0x004F5330` v1.1):** 7-byte trampoline with `CStreaming::ms_aInfoForModel` (`loadState == 1`) safety check before swapping ambient pedestrian models to district/schedule-appropriate archetypes.
-* **Deferred Vehicle-Safe `CPed::SetObjective` (`0x004D8A90` v1.0 / `0x004D8B30` v1.1):** Newly spawned Working Class peds (65%) are queued in `g_pendingObjectives` (pruned in `Hooked_RemovePed`) and assigned `OBJECTIVE_GOTO_AREA_ON_FOOT` on the next `CGame::Process` frame **only** when `CPed::m_bInVehicle` (`+0x314`) is `0`, preventing car drivers from exiting their vehicles.
-* **`CPopulation::RemovePed` Detour (`0x004F5700` v1.0 / `0x004F57A0` v1.1):** Captures despawning 3D peds back into the 2D `GhostPedestrianPool`.
-* **Real Main-Thread `CWorld::ProcessLineOfSight` & `CPathFind::FindNodeClosestToCoors`:** Fires real `±30°` whisker raycasts (`0x004AF970` v1.0 / `0x004AFA60` v1.1) and 5-arg sidewalk node snapping (`0x0042CC30` + `ThePaths` `0x008F6754` / `0x008F690C`) at 10 Hz.
+| Symbol | v1.0 Address | v1.1 Address | Role in LibertyLife |
+|---|---|---|---|
+| `CGame::Process` | `0x0048C850` | `0x0048C950` | Main-thread frame hook (`E8` relocated trampoline); drains deferred objectives & runs 10 Hz whiskers/snaps |
+| `CPopulation::AddPed` | `0x004F5290` | `0x004F5330` | 7-byte detour; swaps ambient ped models (`CStreaming` checked) & queues Working Class objectives |
+| `CPopulation::RemovePed` | `0x004F5700` | `0x004F57A0` | 5-byte detour; prunes pending objectives & captures despawning peds into 2D `GhostPedestrianPool` |
+| `CPed::SetObjective` | `0x004D8A90` | `0x004D8B30` | Assigns `OBJECTIVE_GOTO_AREA_ON_FOOT` (`21`) only when `m_bInVehicle` (`+0x314`) is `0` |
+| `CWorld::ProcessLineOfSight` | `0x004AF970` | `0x004AFA60` | Real main-thread `±30°` whisker collision checks (`RealLOS`) |
+| `CPathFind::FindNodeClosestToCoors` | `0x0042CC30` | `0x0042CC30` | 5-arg sidewalk node snapping against `ThePaths` (`0x008F6754` v1.0 / `0x008F690C` v1.1) |
 
-### 7.2 Full 3-Island Map Coverage (22 Districts & Street Corridors)
-* **Portland:** `Trenton`, `Portland Harbor`, `Saint Mark's`, `Hepburn Heights`, `Chinatown`, `Red Light District`, `Callahan Point`, `Atlantic Quays`, `Portland View`.
-* **Staunton Island:** `Belleville Park`, `Torrington`, `Bedford Point`, `Newport`, `Fort Staunton`, `Liberty Campus`, `Rockford`, `Aspatria`.
-* **Shoreside Vale:** `Cedar Grove`, `Pike Creek`, `Wichita Gardens`, `Francis International Airport`, plus broad `Shoreside Vale` fallback and dedicated `801`–`808` Shoreside waypoints.
+### 7.2 Full 3-Island Map Coverage (22 Districts)
+* **Portland (9):** `Trenton`, `Portland Harbor`, `Saint Mark's`, `Hepburn Heights`, `Chinatown`, `Red Light District`, `Callahan Point`, `Atlantic Quays`, `Portland View`.
+* **Staunton Island (8):** `Belleville Park`, `Torrington`, `Bedford Point`, `Newport`, `Fort Staunton`, `Liberty Campus`, `Rockford`, `Aspatria`.
+* **Shoreside Vale (5 + dedicated `801`–`808` waypoints):** `Cedar Grove`, `Pike Creek`, `Wichita Gardens`, `Francis International Airport`, and broad `Shoreside Vale` fallback.
 
 ### 7.3 `2DPedDB` Persistence & Human-Readable CSV
-* **Per-Island Binary Tables:** `LibertyLife_2DPedDB_Portland.bin`, `LibertyLife_2DPedDB_Staunton.bin`, `LibertyLife_2DPedDB_Shoreside.bin` (plus active `LibertyLife_2DPedDB.bin`) saved on island transitions, every 10s, and on shutdown (~12.8 KB per 800-ped island).
-* **Spreadsheet Export (`LibertyLife_2DPedDB.csv`):** Columns `PedID, T_start, T_TimeOut, PedLocation, PedGnrlArea, ConsumedMem, Class, Mode, TargetNode`.
+* **Per-Island Binary Tables:** `LibertyLife_2DPedDB_Portland.bin`, `LibertyLife_2DPedDB_Staunton.bin`, `LibertyLife_2DPedDB_Shoreside.bin` (plus active `LibertyLife_2DPedDB.bin`) saved on island transitions, every 10s, and on shutdown.
+* **Spreadsheet Export (`LibertyLife_2DPedDB.csv`):** `PedID, T_start, T_TimeOut, PedLocation, PedGnrlArea, ConsumedMem, Class, Mode, TargetNode`.
 
-### 7.4 Telemetry, Release Channels & Branding Assets
-* **`LibertyLife_Status.log` (2s) & `LibertyLife_Debug.log` (10 Hz up to 1 GB):** Tracks real timestamp, in-game day/time, schedule phase, latest saved mission (`GTA3sf*.b`), hook counters (`AddPed`, `RemovePed`, `GameProcess`, `MainTicks`, `RealLOS`, `SidewalkSnaps`), footpath stretch breakdowns, and per-ped pool traces.
-* **`ProcessTelemetry` (`LibertyLife_Process.log` & `LibertyLife_Telemetry_Graph.html`):** Records `gta3.exe` start/end, uptime, Working/Peak/Private/Virtual RAM, ASCII RAM chart, and SVG polyline graph.
-* **Dual Release Channels (`D:\LibertyLife_Releases\` & `releases/`):** Timestamped Dev (`-alpha`, full telemetry) and Production (`LIBERTYLIFE_NO_TELEMETRY=1`) `.asi` builds, plus branding assets in `assets/` (`LibertyLifeLogo.png`, `LibertyLifeIndent.png`, `OverdriveIndent.png`).
+### 7.4 Telemetry, Dual Release Channels & Automated Tests
+* **`LibertyLife_Status.log` (2s) & `LibertyLife_Debug.log` (10 Hz up to 1 GB):** Real timestamp, in-game day/time, schedule phase, latest saved mission (`GTA3sf*.b`), hook counters, footpath stretch breakdowns, and per-ped traces.
+* **`ProcessTelemetry` (`LibertyLife_Process.log` & `LibertyLife_Telemetry_Graph.html`):** Session start/end, uptime, Working/Peak/Private/Virtual RAM, ASCII RAM chart, and SVG polyline graph.
+* **Release Channels (`D:\LibertyLife_Releases\` & `releases/`):** Timestamped Dev (`-alpha`, full telemetry) and Production (`LIBERTYLIFE_NO_TELEMETRY=1`) `.asi` builds.
 * **Automated Verification (`TestHarness.exe`):** 14 test suites (**104 / 104 tests passing**).
