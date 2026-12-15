@@ -156,6 +156,13 @@ namespace {
     uint64_t g_realLosRaycasts = 0;
     uint64_t g_sidewalkSnaps = 0;
 
+    struct PendingObjectivePed {
+        void* pPed;
+        Vec3 dest;
+    };
+    std::vector<PendingObjectivePed> g_pendingObjectives;
+    constexpr uintptr_t CPED_OFFSET_IN_VEHICLE = 0x314; // CPed::m_bInVehicle
+
     // Fires real CWorld::ProcessLineOfSight +-30 degree whisker rays on the main thread
     void FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY) {
         auto losFn = reinterpret_cast<ProcessLosFn>(g_isVersion11 ? GTA3Engine::ADDR_PROCESS_LOS_V11 : GTA3Engine::ADDR_PROCESS_LOS_V10);
@@ -177,6 +184,22 @@ namespace {
     void __cdecl Hooked_GameProcess() {
         if (g_origGameProcess) {
             g_origGameProcess();
+        }
+
+        // Apply deferred on-foot objectives ONLY to peds not inside a vehicle (prevents drivers exiting cars)
+        if (!g_pendingObjectives.empty()) {
+            uintptr_t setObjAddr = g_isVersion11 ? GTA3Engine::ADDR_SET_OBJECTIVE_V11 : GTA3Engine::ADDR_SET_OBJECTIVE_V10;
+            auto setObj = reinterpret_cast<SetObjectiveVecFn>(setObjAddr);
+            for (const auto& item : g_pendingObjectives) {
+                uint8_t inVehicle = 0;
+                if (item.pPed != nullptr &&
+                    SafeReadMemory(reinterpret_cast<uintptr_t>(item.pPed) + CPED_OFFSET_IN_VEHICLE, inVehicle) &&
+                    inVehicle == 0) {
+                    setObj(item.pPed, GTA3Engine::OBJECTIVE_GOTO_AREA_ON_FOOT, item.dest);
+                    g_addPedObjectivesSet++;
+                }
+            }
+            g_pendingObjectives.clear();
         }
 
         // Main-thread 10 Hz simulation bridge (100 ms throttle)
@@ -308,13 +331,11 @@ namespace {
 
         void* pSpawnedPed = g_origAddPed ? g_origAddPed(pedType, modelIndex, coors) : nullptr;
 
-        // 65% Working Class get steered to their scheduled destination hub; 35% Standby roam locally
+        // 65% Working Class get steered to their scheduled destination hub (deferred to next frame to skip car drivers)
         if (pSpawnedPed != nullptr && isAmbientCiv && (seq % 100) < 65) {
-            uintptr_t setObjAddr = g_isVersion11 ? GTA3Engine::ADDR_SET_OBJECTIVE_V11 : GTA3Engine::ADDR_SET_OBJECTIVE_V10;
-            auto setObj = reinterpret_cast<SetObjectiveVecFn>(setObjAddr);
-            Vec3 dest = ResolveScheduledDestination(island, phase, seq);
-            setObj(pSpawnedPed, GTA3Engine::OBJECTIVE_GOTO_AREA_ON_FOOT, dest);
-            g_addPedObjectivesSet++;
+            if (g_pendingObjectives.size() < 256) {
+                g_pendingObjectives.push_back({ pSpawnedPed, ResolveScheduledDestination(island, phase, seq) });
+            }
         }
 
         return pSpawnedPed;
@@ -356,6 +377,14 @@ namespace {
 
     void __cdecl Hooked_RemovePed(void* pPed) {
         if (pPed) {
+            for (size_t i = 0; i < g_pendingObjectives.size();) {
+                if (g_pendingObjectives[i].pPed == pPed) {
+                    g_pendingObjectives[i] = g_pendingObjectives.back();
+                    g_pendingObjectives.pop_back();
+                } else {
+                    ++i;
+                }
+            }
             float x = 0.0f, y = 0.0f;
             uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
             if (SafeReadMemory(base + 0x34, x) && SafeReadMemory(base + 0x38, y)) {
