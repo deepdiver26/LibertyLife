@@ -94,16 +94,37 @@ namespace {
         return std::string(buf);
     }
 
-    // GTA III v1.0 & v1.1 CPopulation::MaxNumberOfPedsInUse & PedDensityMultiplier addresses
-    constexpr uintptr_t ADDR_MAX_PEDS_V10 = 0x005F6008;
-    constexpr uintptr_t ADDR_MAX_PEDS_V11 = 0x005F5ED8;
-    constexpr uintptr_t ADDR_PED_DENS_V10 = 0x005F601C;
-    constexpr uintptr_t ADDR_PED_DENS_V11 = 0x005F5EEC;
-    constexpr uintptr_t ADDR_REMOVE_PED_V10 = 0x004F4FB0;
-    constexpr uintptr_t ADDR_REMOVE_PED_V11 = 0x004F50B0;
-
+    // Verified GTA III v1.0 & v1.1 addresses from plugin-sdk
     uintptr_t g_resolvedMaxPedsAddr = 0;
     uintptr_t g_resolvedPedDensAddr = 0;
+    uintptr_t g_resolvedHoursAddr   = 0;
+    uintptr_t g_resolvedMinutesAddr = 0;
+    bool      g_isVersion11         = false;
+
+    void ResolveGTA3VersionAddresses() {
+        if (g_resolvedMaxPedsAddr != 0) return;
+
+        int32_t max11 = 0, max10 = 0;
+        float dens11 = 0.0f, dens10 = 0.0f;
+
+        if (SafeReadMemory(GTA3Engine::ADDR_MAX_PEDS_V11, max11) &&
+            SafeReadMemory(GTA3Engine::ADDR_PED_DENS_V11, dens11) &&
+            max11 >= 10 && max11 <= 200 && dens11 >= 0.2f && dens11 <= 10.0f) {
+            g_isVersion11         = true;
+            g_resolvedMaxPedsAddr = GTA3Engine::ADDR_MAX_PEDS_V11;
+            g_resolvedPedDensAddr = GTA3Engine::ADDR_PED_DENS_V11;
+            g_resolvedHoursAddr   = GTA3Engine::ADDR_GAME_HOURS_V11;
+            g_resolvedMinutesAddr = GTA3Engine::ADDR_GAME_MINUTES_V11;
+        } else if (SafeReadMemory(GTA3Engine::ADDR_MAX_PEDS_V10, max10) &&
+                   SafeReadMemory(GTA3Engine::ADDR_PED_DENS_V10, dens10) &&
+                   max10 >= 10 && max10 <= 200 && dens10 >= 0.2f && dens10 <= 10.0f) {
+            g_isVersion11         = false;
+            g_resolvedMaxPedsAddr = GTA3Engine::ADDR_MAX_PEDS_V10;
+            g_resolvedPedDensAddr = GTA3Engine::ADDR_PED_DENS_V10;
+            g_resolvedHoursAddr   = GTA3Engine::ADDR_GAME_HOURS_V10;
+            g_resolvedMinutesAddr = GTA3Engine::ADDR_GAME_MINUTES_V10;
+        }
+    }
 
     using RemovePedFn = void(__cdecl*)(void* pPed);
     RemovePedFn g_origRemovePed = nullptr;
@@ -134,16 +155,14 @@ namespace {
 
     void InstallRemovePedHook() {
         if (g_removePedHooked) return;
+        ResolveGTA3VersionAddresses();
+        if (g_resolvedMaxPedsAddr == 0) return;
 
-        // Detect v1.1 or v1.0 RemovePed prologue
-        uintptr_t targetAddr = 0;
-        BYTE b11 = 0, b10 = 0;
-        if (SafeReadMemory(ADDR_REMOVE_PED_V11, b11) && (b11 == 0x56 || b11 == 0x53 || b11 == 0x55)) {
-            targetAddr = ADDR_REMOVE_PED_V11;
-        } else if (SafeReadMemory(ADDR_REMOVE_PED_V10, b10) && (b10 == 0x56 || b10 == 0x53 || b10 == 0x55)) {
-            targetAddr = ADDR_REMOVE_PED_V10;
+        uintptr_t targetAddr = g_isVersion11 ? GTA3Engine::ADDR_REMOVE_PED_V11 : GTA3Engine::ADDR_REMOVE_PED_V10;
+        BYTE b0 = 0;
+        if (!SafeReadMemory(targetAddr, b0) || (b0 != 0x56 && b0 != 0x53 && b0 != 0x55 && b0 != 0x83)) {
+            return;
         }
-        if (targetAddr == 0) return;
 
         // Build 5-byte trampoline + JMP back
         DWORD oldProt = 0;
@@ -167,25 +186,9 @@ namespace {
     }
 
     void ApplyDynamicPopulationCap(uint32_t targetLoad) {
-        if (g_resolvedMaxPedsAddr == 0) {
-            int32_t val11 = 0, val10 = 0;
-            if (SafeReadMemory(ADDR_MAX_PEDS_V11, val11) && val11 >= 10 && val11 <= 100) {
-                g_resolvedMaxPedsAddr = ADDR_MAX_PEDS_V11;
-            } else if (SafeReadMemory(ADDR_MAX_PEDS_V10, val10) && val10 >= 10 && val10 <= 100) {
-                g_resolvedMaxPedsAddr = ADDR_MAX_PEDS_V10;
-            }
-        }
+        ResolveGTA3VersionAddresses();
         if (g_resolvedMaxPedsAddr != 0) {
             SafeWriteMemory(g_resolvedMaxPedsAddr, static_cast<int32_t>(targetLoad));
-        }
-
-        if (g_resolvedPedDensAddr == 0) {
-            float d11 = 0.0f, d10 = 0.0f;
-            if (SafeReadMemory(ADDR_PED_DENS_V11, d11) && d11 >= 0.2f && d11 <= 10.0f) {
-                g_resolvedPedDensAddr = ADDR_PED_DENS_V11;
-            } else if (SafeReadMemory(ADDR_PED_DENS_V10, d10) && d10 >= 0.2f && d10 <= 10.0f) {
-                g_resolvedPedDensAddr = ADDR_PED_DENS_V10;
-            }
         }
         if (g_resolvedPedDensAddr != 0) {
             float mult = static_cast<float>(targetLoad) / 25.0f;
@@ -229,13 +232,16 @@ void LibertyLifeCore::Shutdown() {
 }
 
 void LibertyLifeCore::SyncLiveGameState() {
+    ResolveGTA3VersionAddresses();
+
     // 1. Sync in-game clock & handle 23 -> 0 midnight day rollover
     uint8_t gameHour = 0;
     uint8_t gameMinute = 0;
     static uint8_t s_prevHour = 255;
     static uint32_t s_dayCounter = 0;
-    if (SafeReadMemory(GTA3Engine::ADDR_GAME_HOURS, gameHour) &&
-        SafeReadMemory(GTA3Engine::ADDR_GAME_MINUTES, gameMinute)) {
+    if (g_resolvedHoursAddr != 0 && g_resolvedMinutesAddr != 0 &&
+        SafeReadMemory(g_resolvedHoursAddr, gameHour) &&
+        SafeReadMemory(g_resolvedMinutesAddr, gameMinute)) {
         if (gameHour < 24 && gameMinute < 60) {
             if (s_prevHour == 23 && gameHour == 0) {
                 s_dayCounter++;
@@ -260,9 +266,11 @@ void LibertyLifeCore::SyncLiveGameState() {
                 m_scheduler.IsWeekend()
             );
 
+            static bool s_appliedOnce = false;
             const char* districtName = district ? district->name : "Unmapped Zone";
             const char* streetName = street ? street->name : "Liberty City";
-            if (std::strcmp(streetName, m_currentStreetName) != 0 || targetLoad != m_currentTargetStreetLoad) {
+            if (!s_appliedOnce || std::strcmp(streetName, m_currentStreetName) != 0 || targetLoad != m_currentTargetStreetLoad) {
+                s_appliedOnce = true;
                 m_currentStreetName = streetName;
                 m_currentTargetStreetLoad = targetLoad;
                 ApplyDynamicPopulationCap(targetLoad);

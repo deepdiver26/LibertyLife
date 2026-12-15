@@ -7,15 +7,27 @@
 #include "Scheduler.h"
 #include "AABBCorridor.h"
 
-// Forward GTA III memory structures and offsets (v1.0 US baseline)
+// Verified GTA III v1.0 & v1.1 memory addresses (DK22Pac plugin-sdk)
 namespace GTA3Engine {
-    // Standard GTA III v1.0 memory addresses
-    constexpr uintptr_t ADDR_GAME_MINUTES    = 0x008F2C60; // In-game minute byte
-    constexpr uintptr_t ADDR_GAME_HOURS      = 0x008F2C61; // In-game hour byte
-    constexpr uintptr_t ADDR_CAMERA_POS_X    = 0x006FAC08; // Frustum Camera X
-    constexpr uintptr_t ADDR_CAMERA_POS_Y    = 0x006FAC0C; // Frustum Camera Y
-    constexpr uintptr_t ADDR_CAMERA_POS_Z    = 0x006FAC10; // Frustum Camera Z
-    constexpr uintptr_t ADDR_PED_POOL_PTR    = 0x008F2C68; // CPool<CPed>
+    // CClock
+    constexpr uintptr_t ADDR_GAME_HOURS_V10   = 0x0095CDA6;
+    constexpr uintptr_t ADDR_GAME_MINUTES_V10 = 0x0095CDC8;
+    constexpr uintptr_t ADDR_GAME_HOURS_V11   = 0x0095CF5F;
+    constexpr uintptr_t ADDR_GAME_MINUTES_V11 = 0x0095CF80;
+
+    // TheCamera (0x006FACF8) -> CPlaceable::m_matrix.pos (+0x34)
+    constexpr uintptr_t ADDR_CAMERA_POS_X     = 0x006FAD2C;
+    constexpr uintptr_t ADDR_CAMERA_POS_Y     = 0x006FAD30;
+    constexpr uintptr_t ADDR_CAMERA_POS_Z     = 0x006FAD34;
+
+    // CPopulation
+    constexpr uintptr_t ADDR_PED_DENS_V10     = 0x005FA56C;
+    constexpr uintptr_t ADDR_MAX_PEDS_V10     = 0x005FA574;
+    constexpr uintptr_t ADDR_REMOVE_PED_V10   = 0x004F56F0;
+
+    constexpr uintptr_t ADDR_PED_DENS_V11     = 0x005FA354;
+    constexpr uintptr_t ADDR_MAX_PEDS_V11     = 0x005FA35C;
+    constexpr uintptr_t ADDR_REMOVE_PED_V11   = 0x004F57A0;
 }
 
 class LibertyLifeCore {
