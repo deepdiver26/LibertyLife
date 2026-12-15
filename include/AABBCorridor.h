@@ -13,7 +13,21 @@ enum DistrictID : uint8_t {
     DISTRICT_RED_LIGHT_ZONE    = 4, // Leisure / Adult entertainment
     DISTRICT_TORRINGTON        = 5, // Commercial / Corporate / Yakuza (Staunton)
     DISTRICT_BEDFORD_POINT     = 6, // Commercial / High density
-    DISTRICT_SHORESIDE_VALE    = 7, // Residential / Suburban
+    DISTRICT_SHORESIDE_VALE    = 7, // Residential / Suburban (broad fallback)
+    DISTRICT_TRENTON           = 8, // Industrial / Sawmills & Docks (Portland)
+    DISTRICT_CALLAHAN_POINT    = 9, // Industrial / Bridge approach (Portland)
+    DISTRICT_ATLANTIC_QUAYS    = 10,// Industrial / South docks (Portland)
+    DISTRICT_PORTLAND_VIEW     = 11,// Residential / Hospital & Park (Portland)
+    DISTRICT_NEWPORT           = 12,// Commercial / Docks (Staunton)
+    DISTRICT_FORT_STAUNTON     = 13,// Commercial / Construction (Staunton)
+    DISTRICT_ASPATRIA          = 14,// Leisure / Liberty Memorial Stadium (Staunton)
+    DISTRICT_LIBERTY_CAMPUS    = 15,// Commercial / University (Staunton)
+    DISTRICT_BELLEVILLE_PARK   = 16,// Leisure / Central Park (Staunton)
+    DISTRICT_ROCKFORD          = 17,// Commercial / Hospital (Staunton)
+    DISTRICT_CEDAR_GROVE       = 18,// Residential / Mansions (Shoreside)
+    DISTRICT_PIKE_CREEK        = 19,// Industrial / Warehouses (Shoreside)
+    DISTRICT_WICHITA_GARDENS   = 20,// Residential / Apartments (Shoreside)
+    DISTRICT_FRANCIS_AIRPORT   = 21,// Commercial / International Airport (Shoreside)
     DISTRICT_UNKNOWN           = 255
 };
 

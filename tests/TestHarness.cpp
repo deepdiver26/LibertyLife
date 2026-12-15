@@ -536,6 +536,50 @@ void Test_ProcessTelemetry_MemoryAndGraph() {
     fs::remove("LibertyLife_Telemetry_Graph.html");
 }
 
+void Test_FullMapCoverage_And_2DPedDBPolish() {
+    std::cout << "\n=== [TEST 14] Full 3-Island Map Coverage & 2DPedDB Polish ===\n";
+    SpatialDistrictManager sdm;
+
+    const AABB3D* trenton = sdm.FindDistrictByPoint(1180.0f, -1020.0f, 15.0f);
+    TEST_ASSERT(trenton != nullptr && trenton->districtId == DISTRICT_TRENTON, "Portland Trenton district mapped");
+
+    const AABB3D* belleville = sdm.FindDistrictByPoint(80.0f, -280.0f, 25.0f);
+    TEST_ASSERT(belleville != nullptr && belleville->districtId == DISTRICT_BELLEVILLE_PARK, "Staunton Belleville Park district mapped");
+
+    const AABB3D* airport = sdm.FindDistrictByPoint(-1200.0f, -700.0f, 15.0f);
+    TEST_ASSERT(airport != nullptr && airport->districtId == DISTRICT_FRANCIS_AIRPORT, "Shoreside Francis International Airport mapped");
+
+    const AABB3D* cedarGrove = sdm.FindDistrictByPoint(-900.0f, 450.0f, 35.0f);
+    TEST_ASSERT(cedarGrove != nullptr && cedarGrove->districtId == DISTRICT_CEDAR_GROVE, "Shoreside Cedar Grove mapped");
+
+    auto shoresideNodes = sdm.GetWaypointsForIsland(ISLAND_SHORESIDE);
+    TEST_ASSERT(shoresideNodes.size() >= 6, "Shoreside Vale has dedicated waypoint network");
+    bool allShoreside = true;
+    for (const auto& n : shoresideNodes) {
+        if (DetectActiveIsland(n.x, n.y) != ISLAND_SHORESIDE) {
+            allShoreside = false;
+            break;
+        }
+    }
+    TEST_ASSERT(allShoreside, "All Shoreside waypoints stay strictly on ISLAND_SHORESIDE");
+
+    GhostPedestrianPool pool;
+    pool.InitializeDefaultCitizens(shoresideNodes, 20);
+    const std::string csvPath = "Test_2DPedDB_Polished.csv";
+    TEST_ASSERT(pool.SaveToCSV(csvPath, ISLAND_SHORESIDE, nullptr, nullptr), "Polished 2DPedDB CSV exported");
+
+    std::string csvContent;
+    {
+        std::ifstream f(csvPath);
+        csvContent.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    }
+    TEST_ASSERT(csvContent.find("ConsumedMem,Class,Mode,TargetNode") != std::string::npos,
+                "2DPedDB CSV includes Class, Mode, and TargetNode columns");
+    TEST_ASSERT(csvContent.find(",Working,") != std::string::npos || csvContent.find(",Standby,") != std::string::npos,
+                "2DPedDB CSV records citizen class");
+    fs::remove(csvPath);
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "====================================================================\n";
@@ -557,6 +601,7 @@ int main() {
     Test_Phase1_IslandBudget_Hysteresis_Timeout();
     Test_VerboseDebug_RaycastsAndStretchBreakdown();
     Test_ProcessTelemetry_MemoryAndGraph();
+    Test_FullMapCoverage_And_2DPedDBPolish();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("

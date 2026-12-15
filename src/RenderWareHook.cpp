@@ -424,6 +424,15 @@ namespace {
         const AABB3D* d = mgr->FindDistrictByPoint2D(x, y);
         return d ? d->name : nullptr;
     }
+
+    const char* GetIslandDBPath(IslandID island) {
+        switch (island) {
+        case ISLAND_PORTLAND:  return "LibertyLife_2DPedDB_Portland.bin";
+        case ISLAND_STAUNTON:  return "LibertyLife_2DPedDB_Staunton.bin";
+        case ISLAND_SHORESIDE: return "LibertyLife_2DPedDB_Shoreside.bin";
+        default:               return "LibertyLife_2DPedDB.bin";
+        }
+    }
 }
 
 LibertyLifeCore& LibertyLifeCore::Instance() {
@@ -445,7 +454,7 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
 
     size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
     size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
-    if (!m_ghostPool.LoadFromDB("LibertyLife_2DPedDB.bin", m_activeIsland)) {
+    if (!m_ghostPool.LoadFromDB(GetIslandDBPath(m_activeIsland), m_activeIsland)) {
         m_ghostPool.InitializeDefaultCitizens(m_districtManager.GetWaypointsForIsland(m_activeIsland), citizensToSeed);
     }
 
@@ -455,6 +464,7 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
 
 void LibertyLifeCore::Shutdown() {
     if (!m_initialized) return;
+    m_ghostPool.SaveToDB(GetIslandDBPath(m_activeIsland), m_activeIsland);
     m_ghostPool.SaveToDB("LibertyLife_2DPedDB.bin", m_activeIsland);
     m_ghostPool.SaveToCSV("LibertyLife_2DPedDB.csv", m_activeIsland, &LookupDistrictName2D, &m_districtManager);
     m_initialized = false;
@@ -511,10 +521,13 @@ void LibertyLifeCore::SyncLiveGameState() {
 
             IslandID detectedIsland = DetectActiveIsland(camX, camY);
             if (detectedIsland != m_activeIsland) {
+                m_ghostPool.SaveToDB(GetIslandDBPath(m_activeIsland), m_activeIsland);
                 m_activeIsland = detectedIsland;
-                size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
-                size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
-                m_ghostPool.InitializeDefaultCitizens(m_districtManager.GetWaypointsForIsland(m_activeIsland), citizensToSeed);
+                if (!m_ghostPool.LoadFromDB(GetIslandDBPath(m_activeIsland), m_activeIsland)) {
+                    size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
+                    size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
+                    m_ghostPool.InitializeDefaultCitizens(m_districtManager.GetWaypointsForIsland(m_activeIsland), citizensToSeed);
+                }
             }
 
             // 95m / 115m Hysteresis bubble maintenance + 10 Hz reconstitution + heading-relative whisker evaluation
@@ -523,9 +536,10 @@ void LibertyLifeCore::SyncLiveGameState() {
             size_t reconstitutedThisTick = m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
             m_ghostPool.EvaluateWhiskerRaycasts(m_districtManager.GetWaypointsForIsland(m_activeIsland));
 
-            // Persist 2DPedDB (~12.8 KB binary + human-readable CSV) every 10s in both Dev and Release builds
+            // Persist 2DPedDB (~12.8 KB per-island binary + human-readable CSV) every 10s in both Dev and Release builds
             static uint32_t s_dbSaveCounter = 0;
             if ((++s_dbSaveCounter % 100) == 1) {
+                m_ghostPool.SaveToDB(GetIslandDBPath(m_activeIsland), m_activeIsland);
                 m_ghostPool.SaveToDB("LibertyLife_2DPedDB.bin", m_activeIsland);
                 m_ghostPool.SaveToCSV("LibertyLife_2DPedDB.csv", m_activeIsland, &LookupDistrictName2D, &m_districtManager);
             }

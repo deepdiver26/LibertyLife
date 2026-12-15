@@ -408,7 +408,7 @@ bool GhostPedestrianPool::SaveToCSV(const std::string& csvPath, IslandID island,
     std::ofstream csv(csvPath, std::ios::trunc);
     if (!csv.is_open()) return false;
 
-    csv << "PedID,T_start,T_TimeOut,PedLocation,PedGnrlArea,ConsumedMem\n";
+    csv << "PedID,T_start,T_TimeOut,PedLocation,PedGnrlArea,ConsumedMem,Class,Mode,TargetNode\n";
     const char* islandName = GetIslandName(island);
 
     for (size_t i = 0; i < m_pool.size(); ++i) {
@@ -416,6 +416,8 @@ bool GhostPedestrianPool::SaveToCSV(const std::string& csvPath, IslandID island,
         float x = DecompressCoord(p.currentX);
         float y = DecompressCoord(p.currentY);
         const char* district = (areaFn != nullptr) ? areaFn(x, y, userCtx) : nullptr;
+        const char* citizenClass = (p.transitFlags & TRANSIT_WORKING_CLASS) ? "Working" : "Standby";
+        const char* mode = (p.transitFlags & TRANSIT_RECONSTITUTED) ? "3D" : "2D";
 
         csv << "Ped#" << i << ","
             << p.departureTime << "s,"
@@ -426,7 +428,10 @@ bool GhostPedestrianPool::SaveToCSV(const std::string& csvPath, IslandID island,
         } else {
             csv << "\"" << islandName << "\",";
         }
-        csv << sizeof(GhostPedestrian16) << " B\n";
+        csv << sizeof(GhostPedestrian16) << " B,"
+            << citizenClass << ","
+            << mode << ","
+            << p.targetNodeID << "\n";
     }
     return csv.good();
 }

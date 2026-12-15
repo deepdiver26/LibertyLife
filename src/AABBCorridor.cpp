@@ -9,6 +9,16 @@ void SpatialDistrictManager::InitializeDefaultDistricts() {
     m_districts.clear();
     m_waypoints.clear();
 
+    // 0. Portland - Trenton (Industrial / Sawmills & Factories; checked before broad Portland Harbor)
+    m_districts.push_back({
+        1050.0f, -1200.0f, -10.0f,
+        1350.0f, -900.0f, 70.0f,
+        DISTRICT_TRENTON,
+        DISTRICT_TYPE_INDUSTRIAL,
+        "Trenton",
+        140
+    });
+
     // 1. Portland Harbor (Industrial / Docks)
     m_districts.push_back({
         900.0f, -1200.0f, -20.0f,
@@ -69,6 +79,16 @@ void SpatialDistrictManager::InitializeDefaultDistricts() {
         250
     });
 
+    // 6b. Staunton Island - Belleville Park (Leisure / Central Park; checked before broad Bedford Point)
+    m_districts.push_back({
+        -100.0f, -450.0f, -10.0f,
+        250.0f, -100.0f, 90.0f,
+        DISTRICT_BELLEVILLE_PARK,
+        DISTRICT_TYPE_LEISURE,
+        "Belleville Park",
+        160
+    });
+
     // 7. Bedford Point (Commercial High-Density / Times Square equivalent)
     m_districts.push_back({
         -200.0f, -700.0f, -10.0f,
@@ -79,7 +99,127 @@ void SpatialDistrictManager::InitializeDefaultDistricts() {
         250
     });
 
-    // 8. Shoreside Vale (Suburban Residential)
+    // 9. Portland - Callahan Point (Bridge Approach / Industrial)
+    m_districts.push_back({
+        650.0f, -1100.0f, -10.0f,
+        920.0f, -850.0f, 80.0f,
+        DISTRICT_CALLAHAN_POINT,
+        DISTRICT_TYPE_INDUSTRIAL,
+        "Callahan Point",
+        110
+    });
+
+    // 10. Portland - Atlantic Quays (South Docks)
+    m_districts.push_back({
+        780.0f, -1350.0f, -10.0f,
+        1100.0f, -1100.0f, 60.0f,
+        DISTRICT_ATLANTIC_QUAYS,
+        DISTRICT_TYPE_INDUSTRIAL,
+        "Atlantic Quays",
+        100
+    });
+
+    // 11. Portland View (Residential / Hospital & Park)
+    m_districts.push_back({
+        1050.0f, -450.0f, -10.0f,
+        1350.0f, -100.0f, 100.0f,
+        DISTRICT_PORTLAND_VIEW,
+        DISTRICT_TYPE_RESIDENTIAL,
+        "Portland View",
+        120
+    });
+
+    // 12. Staunton Island - Newport (Commercial / Docks)
+    m_districts.push_back({
+        300.0f, -900.0f, -10.0f,
+        550.0f, -200.0f, 120.0f,
+        DISTRICT_NEWPORT,
+        DISTRICT_TYPE_COMMERCIAL,
+        "Newport",
+        180
+    });
+
+    // 14. Staunton Island - Fort Staunton (Commercial / Construction)
+    m_districts.push_back({
+        50.0f, -200.0f, -10.0f,
+        450.0f, 150.0f, 120.0f,
+        DISTRICT_FORT_STAUNTON,
+        DISTRICT_TYPE_COMMERCIAL,
+        "Fort Staunton",
+        150
+    });
+
+    // 15. Staunton Island - Liberty Campus (University / Commercial)
+    m_districts.push_back({
+        150.0f, 100.0f, -10.0f,
+        500.0f, 450.0f, 120.0f,
+        DISTRICT_LIBERTY_CAMPUS,
+        DISTRICT_TYPE_COMMERCIAL,
+        "Liberty Campus",
+        180
+    });
+
+    // 16. Staunton Island - Rockford (Hospital / Commercial)
+    m_districts.push_back({
+        100.0f, 400.0f, -10.0f,
+        450.0f, 750.0f, 120.0f,
+        DISTRICT_ROCKFORD,
+        DISTRICT_TYPE_COMMERCIAL,
+        "Rockford",
+        130
+    });
+
+    // 17. Staunton Island - Aspatria (Liberty Memorial Stadium / Leisure)
+    m_districts.push_back({
+        -250.0f, 100.0f, -10.0f,
+        150.0f, 650.0f, 120.0f,
+        DISTRICT_ASPATRIA,
+        DISTRICT_TYPE_LEISURE,
+        "Aspatria",
+        170
+    });
+
+    // 18. Shoreside Vale - Cedar Grove (Mansions / Residential)
+    m_districts.push_back({
+        -1250.0f, 200.0f, -10.0f,
+        -600.0f, 750.0f, 160.0f,
+        DISTRICT_CEDAR_GROVE,
+        DISTRICT_TYPE_RESIDENTIAL,
+        "Cedar Grove",
+        110
+    });
+
+    // 19. Shoreside Vale - Pike Creek (Industrial / Warehouses)
+    m_districts.push_back({
+        -1300.0f, -200.0f, -10.0f,
+        -800.0f, 200.0f, 120.0f,
+        DISTRICT_PIKE_CREEK,
+        DISTRICT_TYPE_INDUSTRIAL,
+        "Pike Creek",
+        130
+    });
+
+    // 20. Shoreside Vale - Wichita Gardens (Apartments / Residential)
+    m_districts.push_back({
+        -800.0f, -200.0f, -10.0f,
+        -450.0f, 250.0f, 120.0f,
+        DISTRICT_WICHITA_GARDENS,
+        DISTRICT_TYPE_RESIDENTIAL,
+        "Wichita Gardens",
+        120
+    });
+
+    // 21. Shoreside Vale - Francis International Airport (Commercial / Airport)
+    m_districts.push_back({
+        -1700.0f, -1100.0f, -10.0f,
+        -750.0f, -450.0f, 120.0f,
+        DISTRICT_FRANCIS_AIRPORT,
+        DISTRICT_TYPE_COMMERCIAL,
+        "Francis International Airport",
+        180
+    });
+
+    // 22. Shoreside Vale (Broad suburban fallback)
     m_districts.push_back({
         -1500.0f, -500.0f, -10.0f,
         -500.0f,  800.0f, 160.0f,
@@ -111,6 +251,28 @@ void SpatialDistrictManager::InitializeDefaultDistricts() {
 
     m_waypoints.push_back({ 701, 100.0f, -400.0f, 28.0f, DISTRICT_BEDFORD_POINT });
     m_waypoints.push_back({ 702, 250.0f, -200.0f, 30.0f, DISTRICT_BEDFORD_POINT });
+
+    // Additional Portland & Staunton waypoints
+    m_waypoints.push_back({ 901, 1180.0f, -1020.0f, 14.0f, DISTRICT_TRENTON });
+    m_waypoints.push_back({ 902, 820.0f, -960.0f, 15.0f, DISTRICT_CALLAHAN_POINT });
+    m_waypoints.push_back({ 903, 940.0f, -1220.0f, 12.0f, DISTRICT_ATLANTIC_QUAYS });
+    m_waypoints.push_back({ 904, 1180.0f, -260.0f, 24.0f, DISTRICT_PORTLAND_VIEW });
+    m_waypoints.push_back({ 905, 420.0f, -550.0f, 20.0f, DISTRICT_NEWPORT });
+    m_waypoints.push_back({ 906, 80.0f, -280.0f, 26.0f, DISTRICT_BELLEVILLE_PARK });
+    m_waypoints.push_back({ 907, 250.0f, 20.0f, 26.0f, DISTRICT_FORT_STAUNTON });
+    m_waypoints.push_back({ 908, 320.0f, 260.0f, 26.0f, DISTRICT_LIBERTY_CAMPUS });
+    m_waypoints.push_back({ 909, 260.0f, 550.0f, 26.0f, DISTRICT_ROCKFORD });
+    m_waypoints.push_back({ 910, -40.0f, 360.0f, 24.0f, DISTRICT_ASPATRIA });
+
+    // Shoreside Vale waypoints (ISLAND_SHORESIDE: x < -450)
+    m_waypoints.push_back({ 801, -900.0f, 450.0f, 35.0f, DISTRICT_CEDAR_GROVE });
+    m_waypoints.push_back({ 802, -750.0f, 580.0f, 40.0f, DISTRICT_CEDAR_GROVE });
+    m_waypoints.push_back({ 803, -1050.0f, 20.0f, 28.0f, DISTRICT_PIKE_CREEK });
+    m_waypoints.push_back({ 804, -920.0f, -90.0f, 26.0f, DISTRICT_PIKE_CREEK });
+    m_waypoints.push_back({ 805, -620.0f, 40.0f, 26.0f, DISTRICT_WICHITA_GARDENS });
+    m_waypoints.push_back({ 806, -560.0f, 160.0f, 28.0f, DISTRICT_WICHITA_GARDENS });
+    m_waypoints.push_back({ 807, -1180.0f, -680.0f, 14.0f, DISTRICT_FRANCIS_AIRPORT });
+    m_waypoints.push_back({ 808, -1420.0f, -760.0f, 14.0f, DISTRICT_FRANCIS_AIRPORT });
 }
 
 std::vector<TransitNode> SpatialDistrictManager::GetWaypointsForIsland(IslandID island) const {
@@ -208,6 +370,46 @@ void SpatialDistrictManager::InitializeStreetCorridors() {
         DISTRICT_PORTLAND_HARBOR,
         { 920.0f, -1180.0f, 0.0f, 980.0f, -1020.0f, 25.0f },
         10
+    });
+
+    // 9. Belleville Park Promenade (Staunton central park walkway)
+    m_streets.push_back({
+        1006,
+        "Belleville Park Promenade",
+        STREET_POPULAR_PLAZA,
+        DISTRICT_BELLEVILLE_PARK,
+        { -80.0f, -420.0f, 0.0f, 220.0f, -120.0f, 60.0f },
+        100
+    });
+
+    // 10. Francis International Terminal Concourse (Airport plaza)
+    m_streets.push_back({
+        1007,
+        "Francis International Concourse",
+        STREET_POPULAR_PLAZA,
+        DISTRICT_FRANCIS_AIRPORT,
+        { -1550.0f, -900.0f, 0.0f, -850.0f, -500.0f, 60.0f },
+        100
+    });
+
+    // 11. Cedar Grove Estates Road (Shoreside residential)
+    m_streets.push_back({
+        2003,
+        "Cedar Grove Estates Road",
+        STREET_STANDARD_ROAD,
+        DISTRICT_CEDAR_GROVE,
+        { -1200.0f, 250.0f, 0.0f, -650.0f, 700.0f, 120.0f },
+        30
+    });
+
+    // 12. Pike Creek Industrial Way (Shoreside industrial)
+    m_streets.push_back({
+        2004,
+        "Pike Creek Industrial Way",
+        STREET_STANDARD_ROAD,
+        DISTRICT_PIKE_CREEK,
+        { -1250.0f, -180.0f, 0.0f, -820.0f, 180.0f, 80.0f },
+        40
     });
 }
 
@@ -343,6 +545,34 @@ uint8_t SpatialDistrictManager::SelectPedArchetype(DistrictID district, Schedule
             return (rngSeed % 2 == 0) ? ARCHETYPE_CORPORATE_SUIT : ARCHETYPE_DINER_VENDOR;
         }
         return (rngSeed % 10 < 7) ? ARCHETYPE_CORPORATE_SUIT : ARCHETYPE_YAKUZA;
+
+    case DISTRICT_TRENTON:
+    case DISTRICT_CALLAHAN_POINT:
+    case DISTRICT_ATLANTIC_QUAYS:
+    case DISTRICT_PIKE_CREEK:
+        if (phase == PHASE_COMMUTE_MORNING || phase == PHASE_WORK_MORNING || phase == PHASE_WORK_AFTERNOON) {
+            return (rngSeed % 10 < 7) ? ARCHETYPE_DOCKWORKER : ARCHETYPE_CIVILIAN_MALE;
+        }
+        return ARCHETYPE_CIVILIAN_MALE;
+
+    case DISTRICT_NEWPORT:
+    case DISTRICT_FORT_STAUNTON:
+    case DISTRICT_LIBERTY_CAMPUS:
+    case DISTRICT_ROCKFORD:
+        return (rngSeed % 3 == 0) ? ARCHETYPE_CORPORATE_SUIT :
+               (rngSeed % 3 == 1) ? ARCHETYPE_CIVILIAN_FEMALE : ARCHETYPE_CIVILIAN_MALE;
+
+    case DISTRICT_BELLEVILLE_PARK:
+    case DISTRICT_ASPATRIA:
+    case DISTRICT_FRANCIS_AIRPORT:
+        return (rngSeed % 3 == 0) ? ARCHETYPE_TOURIST :
+               (rngSeed % 3 == 1) ? ARCHETYPE_CIVILIAN_FEMALE : ARCHETYPE_CIVILIAN_MALE;
+
+    case DISTRICT_PORTLAND_VIEW:
+    case DISTRICT_CEDAR_GROVE:
+    case DISTRICT_WICHITA_GARDENS:
+    case DISTRICT_SHORESIDE_VALE:
+        return (rngSeed % 2 == 0) ? ARCHETYPE_CIVILIAN_MALE : ARCHETYPE_CIVILIAN_FEMALE;
 
     default:
         return static_cast<uint8_t>(rngSeed % ARCHETYPE_COUNT);
