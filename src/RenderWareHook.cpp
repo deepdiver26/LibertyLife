@@ -1,8 +1,13 @@
 #include "../include/LibertyLife.h"
 #include "../include/TelemetryHUD.h"
 #include <windows.h>
+#include <shlobj.h>
+#include <filesystem>
 #include <vector>
 #include <fstream>
+#include <sstream>
+#include <iomanip>
+#include <ctime>
 #include <cstring>
 
 namespace {
@@ -31,6 +36,62 @@ namespace {
             VirtualProtect(reinterpret_cast<LPVOID>(address), sizeof(T), oldProtect, &oldProtect);
             return false;
         }
+    }
+
+    // Reads the latest GTA III save file header (UTF-16LE mission title at offset 0x04)
+    std::string ReadLatestSavedMissionInfo() {
+        namespace fs = std::filesystem;
+        wchar_t docsPath[MAX_PATH] = {};
+        if (FAILED(SHGetFolderPathW(NULL, CSIDL_PERSONAL, NULL, SHGFP_TYPE_CURRENT, docsPath))) {
+            return "Unavailable";
+        }
+        fs::path saveDir = fs::path(docsPath) / L"GTA3 User Files";
+        if (!fs::exists(saveDir)) return "No Save Folder";
+
+        fs::path latestFile;
+        fs::file_time_type latestTime{};
+        bool found = false;
+
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator(saveDir, ec)) {
+            if (!entry.is_regular_file()) continue;
+            std::wstring fname = entry.path().filename().wstring();
+            if (fname.rfind(L"GTA3sf", 0) == 0 && entry.path().extension() == L".b") {
+                auto ftime = entry.last_write_time(ec);
+                if (!found || ftime > latestTime) {
+                    latestTime = ftime;
+                    latestFile = entry.path();
+                    found = true;
+                }
+            }
+        }
+        if (!found) return "No Save Found (New Game)";
+
+        std::ifstream f(latestFile, std::ios::binary);
+        if (!f.is_open()) return "Unreadable";
+
+        char buf[64] = {};
+        f.read(buf, sizeof(buf));
+        if (f.gcount() < 8) return "Empty Save";
+
+        std::string missionAscii;
+        const wchar_t* wTitle = reinterpret_cast<const wchar_t*>(buf + 4);
+        for (int i = 0; i < 28 && wTitle[i] != L'\0'; ++i) {
+            if (wTitle[i] >= 32 && wTitle[i] < 127) {
+                missionAscii.push_back(static_cast<char>(wTitle[i]));
+            }
+        }
+        if (missionAscii.empty()) missionAscii = "Unknown";
+        return missionAscii + " (Slot: " + latestFile.filename().string() + ")";
+    }
+
+    std::string GetRealTimestampStr() {
+        std::time_t now = std::time(nullptr);
+        std::tm tmNow{};
+        localtime_s(&tmNow, &now);
+        char buf[32] = {};
+        std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tmNow);
+        return std::string(buf);
     }
 
     // GTA III v1.0 & v1.1 CPopulation::MaxNumberOfPedsInUse & PedDensityMultiplier addresses
@@ -168,13 +229,19 @@ void LibertyLifeCore::Shutdown() {
 }
 
 void LibertyLifeCore::SyncLiveGameState() {
-    // 1. Sync in-game clock if running inside gta3.exe
+    // 1. Sync in-game clock & handle 23 -> 0 midnight day rollover
     uint8_t gameHour = 0;
     uint8_t gameMinute = 0;
+    static uint8_t s_prevHour = 255;
+    static uint32_t s_dayCounter = 0;
     if (SafeReadMemory(GTA3Engine::ADDR_GAME_HOURS, gameHour) &&
         SafeReadMemory(GTA3Engine::ADDR_GAME_MINUTES, gameMinute)) {
         if (gameHour < 24 && gameMinute < 60) {
-            m_scheduler.SyncWithEngine(gameHour, gameMinute, m_scheduler.GetDayOfWeek());
+            if (s_prevHour == 23 && gameHour == 0) {
+                s_dayCounter++;
+            }
+            s_prevHour = gameHour;
+            m_scheduler.SyncWithEngine(gameHour, gameMinute, s_dayCounter);
         }
     }
 
@@ -185,6 +252,7 @@ void LibertyLifeCore::SyncLiveGameState() {
         SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Z, camZ)) {
         // Sanity check world bounds
         if (camX >= -3000.0f && camX <= 3000.0f && camY >= -3000.0f && camY <= 3000.0f) {
+            const AABB3D* district = m_districtManager.FindDistrictByPoint(camX, camY, camZ);
             const StreetCorridor* street = m_districtManager.FindStreetByPoint(camX, camY, camZ);
             uint32_t targetLoad = m_districtManager.CalculateDynamicStreetLoad(
                 street,
@@ -192,6 +260,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                 m_scheduler.IsWeekend()
             );
 
+            const char* districtName = district ? district->name : "Unmapped Zone";
             const char* streetName = street ? street->name : "Liberty City";
             if (std::strcmp(streetName, m_currentStreetName) != 0 || targetLoad != m_currentTargetStreetLoad) {
                 m_currentStreetName = streetName;
@@ -211,23 +280,42 @@ void LibertyLifeCore::SyncLiveGameState() {
 
             // Periodic live status log (~every 2 seconds at 10 Hz)
             static uint32_t s_logCounter = 0;
+            static std::string s_cachedMission = ReadLatestSavedMissionInfo();
             if ((++s_logCounter % 20) == 1) {
+                if ((s_logCounter % 100) == 1) {
+                    s_cachedMission = ReadLatestSavedMissionInfo();
+                }
                 std::ofstream status("LibertyLife_Status.log", std::ios::trunc);
                 if (status.is_open()) {
-                    status << "Island: " << GetIslandName(m_activeIsland) << "\n"
-                           << "Street: " << m_currentStreetName << "\n"
-                           << "TargetLoad: " << m_currentTargetStreetLoad << "\n"
-                           << "3D_Bubble: " << m_ghostPool.GetReconstitutedCount() << " / " << m_config.island3DBudget << "\n"
-                           << "2D_Tracked: " << m_ghostPool.GetTracked2DCount() << " / " << m_config.island2DBudget << "\n"
-                           << "Classes: Working=" << m_ghostPool.GetWorkingClassCount()
-                           << " | Standby=" << m_ghostPool.GetStandbyClassCount() << "\n"
-                           << "WatchdogRecycled: " << m_ghostPool.GetRecycledTimeoutCount()
+                    status << "====================================================================\n"
+                           << "  LIBERTYLIFE LIVE SIMULATION & GAME TELEMETRY\n"
+                           << "====================================================================\n"
+                           << "Timestamp        : " << GetRealTimestampStr() << "\n"
+                           << "GameDay & Time   : " << m_scheduler.GetDayName() << " "
+                           << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetHour()) << ":"
+                           << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetMinute())
+                           << (m_scheduler.IsWeekend() ? " [Weekend]" : " [Weekday]") << "\n"
+                           << "Schedule Phase   : " << m_scheduler.GetPhaseName() << "\n"
+                           << "LastSavedMission : " << s_cachedMission << "\n"
+                           << "Island           : " << GetIslandName(m_activeIsland) << "\n"
+                           << "District         : " << districtName << "\n"
+                           << "Street           : " << m_currentStreetName << "\n"
+                           << "TargetLoad       : " << m_currentTargetStreetLoad << " peds/street\n"
+                           << "DensityMults     : Ind=" << std::fixed << std::setprecision(2)
+                           << m_scheduler.GetIndustrialDensityMultiplier() << "x"
+                           << " | Com=" << m_scheduler.GetCommercialDensityMultiplier() << "x"
+                           << " | Lei=" << m_scheduler.GetLeisureDensityMultiplier() << "x"
+                           << " | Res=" << m_scheduler.GetResidentialDensityMultiplier() << "x\n"
+                           << "3D_Bubble        : " << m_ghostPool.GetReconstitutedCount() << " / " << m_config.island3DBudget << "\n"
+                           << "2D_Tracked       : " << m_ghostPool.GetTracked2DCount() << " / " << m_config.island2DBudget << "\n"
+                           << "CitizenClasses   : Working=" << m_ghostPool.GetWorkingClassCount()
+                           << " (65%) | Standby=" << m_ghostPool.GetStandbyClassCount() << " (35%)\n"
+                           << "WatchdogRecycled : " << m_ghostPool.GetRecycledTimeoutCount()
                            << " | HubEntries: " << m_ghostPool.GetHubDespawnCount() << "\n"
-                           << "CamPos: (" << camX << ", " << camY << ", " << camZ << ")\n"
-                           << "Clock: " << static_cast<int>(m_scheduler.GetHour()) << ":"
-                           << static_cast<int>(m_scheduler.GetMinute()) << " (" << m_scheduler.GetDayName() << ")\n"
-                           << "MaxPedsAddr: 0x" << std::hex << g_resolvedMaxPedsAddr << "\n"
-                           << "PedDensAddr: 0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n";
+                           << "CamPos           : (" << camX << ", " << camY << ", " << camZ << ")\n"
+                           << "Hooks            : RemovePed=" << (g_removePedHooked ? "HOOKED" : "PENDING")
+                           << " | MaxPedsAddr=0x" << std::hex << g_resolvedMaxPedsAddr
+                           << " | PedDensAddr=0x" << g_resolvedPedDensAddr << std::dec << "\n";
                 }
             }
         }
