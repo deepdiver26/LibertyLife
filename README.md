@@ -74,8 +74,12 @@ Instead of despawning citizens into the void when you turn around, off-screen pe
 
 1. Install **Ultimate ASI Loader (Win32)** (`d3d8.dll`) in your GTA III root folder.
 2. Copy the `.asi` build into your GTA III root folder and rename it to `LibertyLife.asi`:
-   * **For normal gameplay:** Use the latest build from [`releases/release/`](releases/release/) (clean production build, no telemetry overhead).
-   * **For testing/debugging:** Use the latest `-alpha` build from [`releases/dev/`](releases/dev/) (includes `LibertyLife_Status.log`, `LibertyLife_Debug.log`, and `LibertyLife_Telemetry_Graph.html`).
+   * **For normal gameplay (Recommended):** Use the latest build from [`releases/release/`](releases/release/) (clean production build, no telemetry overhead).
+   * **For testing/debugging only:** Use the latest `-alpha` build from [`releases/dev/`](releases/dev/) (includes `LibertyLife_Status.log`, `LibertyLife_Debug.log`, and `LibertyLife_Telemetry_Graph.html`).
+
+> [!WARNING]
+> **LARGE DISK LOGS (UP TO 1 GB) — DEV BUILD ONLY:**  
+> The `-alpha` **Dev** build writes verbose 10 Hz per-ped/raycast traces to `LibertyLife_Debug.log` **up to 1 GB (1,073,741,824 bytes)**! Do **NOT** use the Dev build for normal play—use the **Production** build from `releases/release/` unless you are actively debugging.
 3. Ensure `LibertyLife.ini` is present in your GTA III root folder (included in `releases/`).
 4. Optional: Run `ApplyLAA.exe` on `gta3.exe` to enable 4 GB virtual address space.
 
