@@ -580,6 +580,43 @@ void Test_FullMapCoverage_And_2DPedDBPolish() {
     fs::remove(csvPath);
 }
 
+void Test_CurbSafeRoadBlockAndCrosswalkGates() {
+    std::cout << "\n=== [TEST 15] Curb-Safe Road Block Zone, Curb Slide & Crosswalk Gates ===\n";
+    SpatialDistrictManager sdm;
+
+    // 1. Crosswalk Gate Whitelist check
+    TEST_ASSERT(sdm.IsPointInCrosswalkGate(900.0f, -455.0f, 18.0f), "Red Light Crossing whitelisted as crosswalk gate");
+    TEST_ASSERT(!sdm.IsPointInCrosswalkGate(820.0f, -520.0f, 18.0f), "Mid-block road is NOT a crosswalk gate");
+
+    // 2. Curb Slide projection removes roadward velocity while preserving parallel sidewalk velocity
+    float outVx = 0.0f, outVy = 0.0f;
+    // Ped at (0, 2.5), road at (0, 0), sidewalk at (0, 4.0); ped moving diagonally (+1.0 along curb, -0.5 toward road)
+    bool clamped = SpatialDistrictManager::ProjectCurbSafeVelocity(
+        0.0f, 2.5f,
+        1.0f, -0.5f,
+        0.0f, 0.0f,
+        0.0f, 4.0f,
+        false,
+        outVx, outVy
+    );
+    TEST_ASSERT(clamped, "Roadward velocity component clamped at curb");
+    TEST_ASSERT(std::abs(outVx - 1.0f) < 0.01f, "Curb-parallel velocity preserved for smooth curb slide");
+    TEST_ASSERT(outVy >= 0.0f, "Roadward Y velocity eliminated/projected inward");
+
+    // 3. Crosswalk Gate exempts ped from road-bed clamp
+    float gateVx = 0.0f, gateVy = 0.0f;
+    bool gateClamped = SpatialDistrictManager::ProjectCurbSafeVelocity(
+        0.0f, 2.5f,
+        1.0f, -0.5f,
+        0.0f, 0.0f,
+        0.0f, 4.0f,
+        true,
+        gateVx, gateVy
+    );
+    TEST_ASSERT(!gateClamped && std::abs(gateVy - (-0.5f)) < 0.01f,
+                "Crosswalk gate whitelist allows crossing road cleanly");
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "====================================================================\n";
@@ -602,6 +639,7 @@ int main() {
     Test_VerboseDebug_RaycastsAndStretchBreakdown();
     Test_ProcessTelemetry_MemoryAndGraph();
     Test_FullMapCoverage_And_2DPedDBPolish();
+    Test_CurbSafeRoadBlockAndCrosswalkGates();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("

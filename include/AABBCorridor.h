@@ -99,16 +99,31 @@ public:
     const StreetCorridor* FindStreetByPoint(float x, float y, float z) const;
     uint32_t CalculateDynamicStreetLoad(const StreetCorridor* street, SchedulePhase phase, bool isWeekend) const;
 
+    // Crosswalk Gate Whitelist & Curb-Safe Road Block Zone
+    void InitializeCrosswalkGates();
+    void AddCrosswalkGate(const AABB3D& gate);
+    bool IsPointInCrosswalkGate(float x, float y, float z) const;
+    static bool ProjectCurbSafeVelocity(
+        float posX, float posY,
+        float velX, float velY,
+        float roadX, float roadY,
+        float sidewalkX, float sidewalkY,
+        bool inCrosswalkGate,
+        float& outVelX, float& outVelY
+    );
+
     // Archetype selection based on AABB and schedule phase
     uint8_t SelectPedArchetype(DistrictID district, SchedulePhase phase, uint32_t rngSeed) const;
 
     const std::vector<AABB3D>& GetAllDistricts() const { return m_districts; }
     const std::vector<StreetCorridor>& GetAllStreets() const { return m_streets; }
+    const std::vector<AABB3D>& GetCrosswalkGates() const { return m_crosswalkGates; }
     const std::vector<TransitNode>& GetDefaultWaypoints() const { return m_waypoints; }
     std::vector<TransitNode> GetWaypointsForIsland(IslandID island) const;
 
 private:
     std::vector<AABB3D> m_districts;
     std::vector<StreetCorridor> m_streets;
+    std::vector<AABB3D> m_crosswalkGates;
     std::vector<TransitNode> m_waypoints;
 };

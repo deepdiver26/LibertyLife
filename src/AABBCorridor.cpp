@@ -1,8 +1,10 @@
 #include "../include/AABBCorridor.h"
+#include <cmath>
 
 SpatialDistrictManager::SpatialDistrictManager() {
     InitializeDefaultDistricts();
     InitializeStreetCorridors();
+    InitializeCrosswalkGates();
 }
 
 void SpatialDistrictManager::InitializeDefaultDistricts() {
@@ -577,4 +579,78 @@ uint8_t SpatialDistrictManager::SelectPedArchetype(DistrictID district, Schedule
     default:
         return static_cast<uint8_t>(rngSeed % ARCHETYPE_COUNT);
     }
+}
+
+void SpatialDistrictManager::InitializeCrosswalkGates() {
+    m_crosswalkGates.clear();
+    // Major Liberty City zebra-crossing / intersection gates exempt from road-bed curb clamp
+    m_crosswalkGates.push_back({ 875.0f, -475.0f, 10.0f, 925.0f, -435.0f, 30.0f, DISTRICT_RED_LIGHT_ZONE, DISTRICT_TYPE_RED_LIGHT, "Red Light Crossing", 0 });
+    m_crosswalkGates.push_back({ 930.0f, -720.0f, 10.0f, 975.0f, -675.0f, 30.0f, DISTRICT_CHINATOWN, DISTRICT_TYPE_COMMERCIAL, "Chinatown Market Crossing", 0 });
+    m_crosswalkGates.push_back({ 1225.0f, -825.0f, 5.0f, 1275.0f, -775.0f, 30.0f, DISTRICT_PORTLAND_HARBOR, DISTRICT_TYPE_INDUSTRIAL, "Portland Harbor Gate", 0 });
+    m_crosswalkGates.push_back({ 85.0f, -420.0f, 15.0f, 130.0f, -380.0f, 40.0f, DISTRICT_BEDFORD_POINT, DISTRICT_TYPE_COMMERCIAL, "Bedford Point Crossing", 0 });
+    m_crosswalkGates.push_back({ 230.0f, -1220.0f, 15.0f, 275.0f, -1175.0f, 40.0f, DISTRICT_TORRINGTON, DISTRICT_TYPE_COMMERCIAL, "Torrington Plaza Crossing", 0 });
+    m_crosswalkGates.push_back({ -1200.0f, -705.0f, 5.0f, -1155.0f, -655.0f, 30.0f, DISTRICT_FRANCIS_AIRPORT, DISTRICT_TYPE_COMMERCIAL, "Airport Terminal Crossing", 0 });
+}
+
+void SpatialDistrictManager::AddCrosswalkGate(const AABB3D& gate) {
+    m_crosswalkGates.push_back(gate);
+}
+
+bool SpatialDistrictManager::IsPointInCrosswalkGate(float x, float y, float z) const {
+    for (const auto& gate : m_crosswalkGates) {
+        if (gate.Contains(x, y, z)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SpatialDistrictManager::ProjectCurbSafeVelocity(
+    float posX, float posY,
+    float velX, float velY,
+    float roadX, float roadY,
+    float sidewalkX, float sidewalkY,
+    bool inCrosswalkGate,
+    float& outVelX, float& outVelY)
+{
+    outVelX = velX;
+    outVelY = velY;
+
+    if (inCrosswalkGate) {
+        return false; // Exempt inside zebra-crossing gate
+    }
+
+    const float dxR = roadX - posX;
+    const float dyR = roadY - posY;
+    const float distRoadSq = dxR * dxR + dyR * dyR;
+
+    const float dxS = sidewalkX - posX;
+    const float dyS = sidewalkY - posY;
+    const float distSidewalkSq = dxS * dxS + dyS * dyS;
+
+    // Only clamp when near the road-bed (< 4.0m) and closer to road than sidewalk (or stepping toward road)
+    if (distRoadSq > 16.0f || distRoadSq < 0.0001f) {
+        return false;
+    }
+
+    const float invLen = 1.0f / std::sqrt(distRoadSq);
+    const float nx = dxR * invLen; // Unit vector pointing into the road
+    const float ny = dyR * invLen;
+    const float velTowardRoad = velX * nx + velY * ny;
+
+    if (velTowardRoad > 0.0f) {
+        // Project out the roadward normal component so the ped slides cleanly along the curb
+        outVelX = velX - velTowardRoad * nx;
+        outVelY = velY - velTowardRoad * ny;
+
+        // If already closer to the road than the sidewalk, add gentle inward curb nudge
+        if (distRoadSq < distSidewalkSq && distSidewalkSq > 0.001f) {
+            const float invS = 1.0f / std::sqrt(distSidewalkSq);
+            outVelX += (dxS * invS) * 0.03f;
+            outVelY += (dyS * invS) * 0.03f;
+        }
+        return true;
+    }
+
+    return false;
 }

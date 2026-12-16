@@ -161,7 +161,164 @@ namespace {
         Vec3 dest;
     };
     std::vector<PendingObjectivePed> g_pendingObjectives;
+    constexpr uintptr_t CPED_OFFSET_POS        = 0x34;  // CPlaceable::m_matrix.pos
+    constexpr uintptr_t CPED_OFFSET_MOVESPEED  = 0x78;  // CPhysical::m_vecMoveSpeed
     constexpr uintptr_t CPED_OFFSET_IN_VEHICLE = 0x314; // CPed::m_bInVehicle
+    constexpr uintptr_t CPED_OFFSET_PED_TYPE   = 0x32C; // CPed::m_ePedType
+    constexpr uintptr_t CPED_STRIDE            = 0x53C; // sizeof(CPed)
+
+    using SetEvasiveDiveFn = void(__thiscall*)(void* pPed, void* reason, uint8_t onlyRandomJump);
+    SetEvasiveDiveFn g_origSetEvasiveDive = nullptr;
+    BYTE g_evasiveDiveTrampoline[16] = {};
+    bool g_evasiveDiveHooked = false;
+    uint64_t g_evasiveDivesBlocked = 0;
+    uint64_t g_curbClampsApplied = 0;
+
+    bool TryGetNearestRoadAndSidewalkXY(float px, float py, float pz, float radius,
+                                        float& roadX, float& roadY, float& swX, float& swY) {
+        void* thePaths = reinterpret_cast<void*>(g_isVersion11 ? GTA3Engine::ADDR_THE_PATHS_V11 : GTA3Engine::ADDR_THE_PATHS_V10);
+        auto findNode = reinterpret_cast<FindNodeClosestFn>(GTA3Engine::ADDR_FIND_NODE_CLOSEST);
+        int roadIdx = findNode(thePaths, Vec3{ px, py, pz }, 0, radius, false, false);
+        int swIdx   = findNode(thePaths, Vec3{ px, py, pz }, 1, radius, false, false);
+        if (roadIdx < 0 || swIdx < 0 || roadIdx >= 4930 || swIdx >= 4930) {
+            return false;
+        }
+        uintptr_t pathsBase = reinterpret_cast<uintptr_t>(thePaths);
+        uintptr_t roadAddr  = pathsBase + static_cast<uintptr_t>(roadIdx) * 0x20u;
+        uintptr_t swAddr    = pathsBase + static_cast<uintptr_t>(swIdx) * 0x20u;
+        return SafeReadMemory(roadAddr, roadX) && SafeReadMemory(roadAddr + 4, roadY) &&
+               SafeReadMemory(swAddr, swX) && SafeReadMemory(swAddr + 4, swY);
+    }
+
+    void __fastcall Hooked_SetEvasiveDive(void* pPed, void* /*edx*/, void* reason, uint8_t onlyRandomJump) {
+        if (pPed != nullptr) {
+            uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
+            uint8_t inVehicle = 1;
+            int32_t pedType = -1;
+            float px = 0.0f, py = 0.0f, pz = 0.0f;
+
+            if (SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVehicle) && inVehicle == 0 &&
+                SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) && (pedType == 4 || pedType == 5) &&
+                SafeReadMemory(base + CPED_OFFSET_POS, px) &&
+                SafeReadMemory(base + CPED_OFFSET_POS + 4, py) &&
+                SafeReadMemory(base + CPED_OFFSET_POS + 8, pz)) {
+                auto& core = LibertyLifeCore::Instance();
+                if (!core.GetDistricts().IsPointInCrosswalkGate(px, py, pz)) {
+                    float roadX = 0.0f, roadY = 0.0f, swX = 0.0f, swY = 0.0f;
+                    if (TryGetNearestRoadAndSidewalkXY(px, py, pz, 25.0f, roadX, roadY, swX, swY)) {
+                        float dxR = roadX - px, dyR = roadY - py;
+                        if ((dxR * dxR + dyR * dyR) < 36.0f) {
+                            // Cancel road-bound panic dive and steer inward toward sidewalk
+                            float dxS = swX - px, dyS = swY - py;
+                            float len = std::sqrt(dxS * dxS + dyS * dyS);
+                            if (len > 0.05f) {
+                                float vx = (dxS / len) * 0.04f;
+                                float vy = (dyS / len) * 0.04f;
+                                std::memcpy(reinterpret_cast<void*>(base + CPED_OFFSET_MOVESPEED), &vx, sizeof(float));
+                                std::memcpy(reinterpret_cast<void*>(base + CPED_OFFSET_MOVESPEED + 4), &vy, sizeof(float));
+                            }
+                            g_evasiveDivesBlocked++;
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        if (g_origSetEvasiveDive) {
+            g_origSetEvasiveDive(pPed, reason, onlyRandomJump);
+        }
+    }
+
+    void InstallSetEvasiveDiveHook() {
+        if (g_evasiveDiveHooked) return;
+        ResolveGTA3VersionAddresses();
+        if (g_resolvedMaxPedsAddr == 0) return;
+
+        uintptr_t targetAddr = g_isVersion11 ? GTA3Engine::ADDR_SET_EVASIVE_DIVE_V11 : GTA3Engine::ADDR_SET_EVASIVE_DIVE_V10;
+        BYTE pro[5] = {};
+        for (int i = 0; i < 5; ++i) {
+            if (!SafeReadMemory(targetAddr + i, pro[i])) return;
+        }
+        // Verify 5-byte prologue: 53 56 55 89 CD
+        if (pro[0] != 0x53 || pro[1] != 0x56 || pro[2] != 0x55 || pro[3] != 0x89 || pro[4] != 0xCD) return;
+
+        DWORD oldProt = 0;
+        VirtualProtect(g_evasiveDiveTrampoline, sizeof(g_evasiveDiveTrampoline), PAGE_EXECUTE_READWRITE, &oldProt);
+        std::memcpy(g_evasiveDiveTrampoline, reinterpret_cast<void*>(targetAddr), 5);
+        g_evasiveDiveTrampoline[5] = 0xE9;
+        int32_t jmpBackRel = static_cast<int32_t>((targetAddr + 5) - (reinterpret_cast<uintptr_t>(g_evasiveDiveTrampoline) + 10));
+        std::memcpy(&g_evasiveDiveTrampoline[6], &jmpBackRel, 4);
+        g_origSetEvasiveDive = reinterpret_cast<SetEvasiveDiveFn>(static_cast<void*>(g_evasiveDiveTrampoline));
+
+        DWORD targetOldProt = 0;
+        if (VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, PAGE_EXECUTE_READWRITE, &targetOldProt)) {
+            BYTE patch[5] = { 0xE9, 0, 0, 0, 0 };
+            int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&Hooked_SetEvasiveDive) - (targetAddr + 5));
+            std::memcpy(&patch[1], &rel, 4);
+            std::memcpy(reinterpret_cast<void*>(targetAddr), patch, 5);
+            VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, targetOldProt, &targetOldProt);
+            g_evasiveDiveHooked = true;
+        }
+    }
+
+    // Curb-Safe Road Block Zone enforcement for active on-foot ambient peds
+    void EnforceCurbSafePedPool(float camX, float camY) {
+        uintptr_t poolPtrAddr = g_isVersion11 ? GTA3Engine::ADDR_PED_POOL_V11 : GTA3Engine::ADDR_PED_POOL_V10;
+        uintptr_t poolPtr = 0;
+        if (!SafeReadMemory(poolPtrAddr, poolPtr) || poolPtr == 0) return;
+
+        uintptr_t objectsBase = 0;
+        uintptr_t byteMapBase = 0;
+        int32_t poolSize = 0;
+        if (!SafeReadMemory(poolPtr + 0x0, objectsBase) || objectsBase == 0 ||
+            !SafeReadMemory(poolPtr + 0x4, byteMapBase) || byteMapBase == 0 ||
+            !SafeReadMemory(poolPtr + 0x8, poolSize) || poolSize <= 0 || poolSize > 512) {
+            return;
+        }
+
+        const auto& districts = LibertyLifeCore::Instance().GetDistricts();
+
+        for (int32_t i = 0; i < poolSize; ++i) {
+            uint8_t flags = 0x80;
+            if (!SafeReadMemory(byteMapBase + static_cast<uintptr_t>(i), flags) || (flags & 0x80) != 0) {
+                continue;
+            }
+            uintptr_t ped = objectsBase + static_cast<uintptr_t>(i) * CPED_STRIDE;
+            uint8_t inVehicle = 1;
+            int32_t pedType = -1;
+            if (!SafeReadMemory(ped + CPED_OFFSET_IN_VEHICLE, inVehicle) || inVehicle != 0) continue;
+            if (!SafeReadMemory(ped + CPED_OFFSET_PED_TYPE, pedType) || (pedType != 4 && pedType != 5)) continue;
+
+            float px = 0.0f, py = 0.0f, pz = 0.0f;
+            if (!SafeReadMemory(ped + CPED_OFFSET_POS, px) ||
+                !SafeReadMemory(ped + CPED_OFFSET_POS + 4, py) ||
+                !SafeReadMemory(ped + CPED_OFFSET_POS + 8, pz)) {
+                continue;
+            }
+            float dxCam = px - camX, dyCam = py - camY;
+            if ((dxCam * dxCam + dyCam * dyCam) > 3600.0f) continue; // Only within 60m
+
+            if (districts.IsPointInCrosswalkGate(px, py, pz)) continue;
+
+            float vx = 0.0f, vy = 0.0f;
+            if (!SafeReadMemory(ped + CPED_OFFSET_MOVESPEED, vx) ||
+                !SafeReadMemory(ped + CPED_OFFSET_MOVESPEED + 4, vy)) {
+                continue;
+            }
+            if ((vx * vx + vy * vy) < 0.00001f) continue;
+
+            float roadX = 0.0f, roadY = 0.0f, swX = 0.0f, swY = 0.0f;
+            if (TryGetNearestRoadAndSidewalkXY(px, py, pz, 20.0f, roadX, roadY, swX, swY)) {
+                float outVx = vx, outVy = vy;
+                if (SpatialDistrictManager::ProjectCurbSafeVelocity(
+                        px, py, vx, vy, roadX, roadY, swX, swY, false, outVx, outVy)) {
+                    std::memcpy(reinterpret_cast<void*>(ped + CPED_OFFSET_MOVESPEED), &outVx, sizeof(float));
+                    std::memcpy(reinterpret_cast<void*>(ped + CPED_OFFSET_MOVESPEED + 4), &outVy, sizeof(float));
+                    g_curbClampsApplied++;
+                }
+            }
+        }
+    }
 
     // Fires real CWorld::ProcessLineOfSight +-30 degree whisker rays on the main thread
     void FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY) {
@@ -222,6 +379,7 @@ namespace {
                     g_sidewalkSnaps++;
                 }
                 FireMainThreadWhiskers(Vec3{ camX, camY, camZ }, 0.0f, 1.0f);
+                EnforceCurbSafePedPool(camX, camY);
             }
         }
     }
@@ -545,6 +703,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                     InstallRemovePedHook();
                     InstallAddPedHook();
                     InstallGameProcessHook();
+                    InstallSetEvasiveDiveHook();
                 }
             }
 
@@ -636,6 +795,9 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << " (MainTicks=" << g_mainThreadTicks
                            << ", RealLOS=" << g_realLosRaycasts
                            << ", SidewalkSnaps=" << g_sidewalkSnaps << ")"
+                           << " | EvasiveDive=" << (g_evasiveDiveHooked ? "HOOKED" : "PENDING")
+                           << " (DivesBlocked=" << g_evasiveDivesBlocked
+                           << ", CurbClamps=" << g_curbClampsApplied << ")"
                            << " | MaxPedsAddr=0x" << std::hex << g_resolvedMaxPedsAddr
                            << " | PedDensAddr=0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n"
                            << "WhiskerRaycasts  : TotalFired=" << rStats.totalFired
@@ -695,6 +857,9 @@ void LibertyLifeCore::SyncLiveGameState() {
                           << " (MainTicks=" << g_mainThreadTicks
                           << ", RealLOS=" << g_realLosRaycasts
                           << ", SidewalkSnaps=" << g_sidewalkSnaps << ")"
+                          << " | EvasiveDive=" << (g_evasiveDiveHooked ? "HOOKED" : "PENDING")
+                          << " (DivesBlocked=" << g_evasiveDivesBlocked
+                          << ", CurbClamps=" << g_curbClampsApplied << ")"
                           << " | WatchdogRecycled=" << m_ghostPool.GetRecycledTimeoutCount()
                           << " | HubEntries=" << m_ghostPool.GetHubDespawnCount() << "\n"
                           << "[FOOTPATH STRETCH BREAKDOWN]\n";

@@ -47,6 +47,12 @@ namespace GTA3Engine {
     constexpr uintptr_t ADDR_FIND_NODE_CLOSEST  = 0x0042CC30;
     constexpr uintptr_t ADDR_PROCESS_LOS_V10    = 0x004AF970;
     constexpr uintptr_t ADDR_PROCESS_LOS_V11    = 0x004AFA60;
+
+    // CPed::SetEvasiveDive & CPools::ms_pPedPool
+    constexpr uintptr_t ADDR_SET_EVASIVE_DIVE_V10 = 0x004D33A0;
+    constexpr uintptr_t ADDR_SET_EVASIVE_DIVE_V11 = 0x004D3440;
+    constexpr uintptr_t ADDR_PED_POOL_V10         = 0x008F2C60;
+    constexpr uintptr_t ADDR_PED_POOL_V11         = 0x008F2D14;
 }
 
 class LibertyLifeCore {
