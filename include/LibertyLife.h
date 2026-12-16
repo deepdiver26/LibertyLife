@@ -53,6 +53,14 @@ namespace GTA3Engine {
     constexpr uintptr_t ADDR_SET_EVASIVE_DIVE_V11 = 0x004D3440;
     constexpr uintptr_t ADDR_PED_POOL_V10         = 0x008F2C60;
     constexpr uintptr_t ADDR_PED_POOL_V11         = 0x008F2D14;
+
+    // CCarCtrl::PossiblyRemoveVehicle (v1.0 & v1.1)
+    constexpr uintptr_t ADDR_POSSIBLY_REMOVE_VEH  = 0x00418430;
+    constexpr float     PLAYER_VEH_PROTECT_DIST_SQ = 250.0f * 250.0f;
+
+    inline bool ShouldPreservePlayerVehicle(bool hasBeenOwnedByPlayer, bool isBeingCarJacked, float distSqToCam) {
+        return (hasBeenOwnedByPlayer || isBeingCarJacked) && (distSqToCam <= PLAYER_VEH_PROTECT_DIST_SQ);
+    }
 }
 
 class LibertyLifeCore {

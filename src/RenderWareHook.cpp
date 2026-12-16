@@ -174,6 +174,70 @@ namespace {
     uint64_t g_evasiveDivesBlocked = 0;
     uint64_t g_curbClampsApplied = 0;
 
+    using PossiblyRemoveVehFn = void(__cdecl*)(void* pVehicle);
+    PossiblyRemoveVehFn g_origPossiblyRemoveVeh = nullptr;
+    BYTE g_possiblyRemoveVehTrampoline[16] = {};
+    bool g_vehicleGuardHooked = false;
+    uint64_t g_vehiclesProtected = 0;
+
+    constexpr uintptr_t CVEH_OFFSET_FLAGS3 = 0x1F7; // bHasBeenOwnedByPlayer (0x04), bIsBeingCarJacked (0x10)
+
+    void __cdecl Hooked_PossiblyRemoveVehicle(void* pVehicle) {
+        if (pVehicle != nullptr) {
+            uintptr_t base = reinterpret_cast<uintptr_t>(pVehicle);
+            uint8_t flags3 = 0;
+            float vx = 0.0f, vy = 0.0f, camX = 0.0f, camY = 0.0f;
+            if (SafeReadMemory(base + CVEH_OFFSET_FLAGS3, flags3) &&
+                SafeReadMemory(base + CPED_OFFSET_POS, vx) &&
+                SafeReadMemory(base + CPED_OFFSET_POS + 4, vy) &&
+                SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, camX) &&
+                SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, camY)) {
+                const bool owned = (flags3 & 0x04) != 0;
+                const bool jacked = (flags3 & 0x10) != 0;
+                const float dx = vx - camX, dy = vy - camY;
+                if (GTA3Engine::ShouldPreservePlayerVehicle(owned, jacked, dx * dx + dy * dy)) {
+                    g_vehiclesProtected++;
+                    return; // Keep carjacked / player-driven vehicle persisted within 250m
+                }
+            }
+        }
+        if (g_origPossiblyRemoveVeh) {
+            g_origPossiblyRemoveVeh(pVehicle);
+        }
+    }
+
+    void InstallVehicleGuardHook() {
+        if (g_vehicleGuardHooked) return;
+        ResolveGTA3VersionAddresses();
+        if (g_resolvedMaxPedsAddr == 0) return;
+
+        uintptr_t targetAddr = GTA3Engine::ADDR_POSSIBLY_REMOVE_VEH;
+        BYTE pro[5] = {};
+        for (int i = 0; i < 5; ++i) {
+            if (!SafeReadMemory(targetAddr + i, pro[i])) return;
+        }
+        // Verify 5-byte prologue: 53 56 83 EC 30
+        if (pro[0] != 0x53 || pro[1] != 0x56 || pro[2] != 0x83 || pro[3] != 0xEC || pro[4] != 0x30) return;
+
+        DWORD oldProt = 0;
+        VirtualProtect(g_possiblyRemoveVehTrampoline, sizeof(g_possiblyRemoveVehTrampoline), PAGE_EXECUTE_READWRITE, &oldProt);
+        std::memcpy(g_possiblyRemoveVehTrampoline, reinterpret_cast<void*>(targetAddr), 5);
+        g_possiblyRemoveVehTrampoline[5] = 0xE9;
+        int32_t jmpBackRel = static_cast<int32_t>((targetAddr + 5) - (reinterpret_cast<uintptr_t>(g_possiblyRemoveVehTrampoline) + 10));
+        std::memcpy(&g_possiblyRemoveVehTrampoline[6], &jmpBackRel, 4);
+        g_origPossiblyRemoveVeh = reinterpret_cast<PossiblyRemoveVehFn>(static_cast<void*>(g_possiblyRemoveVehTrampoline));
+
+        DWORD targetOldProt = 0;
+        if (VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, PAGE_EXECUTE_READWRITE, &targetOldProt)) {
+            BYTE patch[5] = { 0xE9, 0, 0, 0, 0 };
+            int32_t rel = static_cast<int32_t>(reinterpret_cast<uintptr_t>(&Hooked_PossiblyRemoveVehicle) - (targetAddr + 5));
+            std::memcpy(&patch[1], &rel, 4);
+            std::memcpy(reinterpret_cast<void*>(targetAddr), patch, 5);
+            VirtualProtect(reinterpret_cast<LPVOID>(targetAddr), 5, targetOldProt, &targetOldProt);
+            g_vehicleGuardHooked = true;
+        }
+    }
+
     bool TryGetNearestRoadAndSidewalkXY(float px, float py, float pz, float radius,
                                         float& roadX, float& roadY, float& swX, float& swY) {
         void* thePaths = reinterpret_cast<void*>(g_isVersion11 ? GTA3Engine::ADDR_THE_PATHS_V11 : GTA3Engine::ADDR_THE_PATHS_V10);
@@ -704,6 +768,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                     InstallAddPedHook();
                     InstallGameProcessHook();
                     InstallSetEvasiveDiveHook();
+                    InstallVehicleGuardHook();
                 }
             }
 
@@ -798,6 +863,8 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << " | EvasiveDive=" << (g_evasiveDiveHooked ? "HOOKED" : "PENDING")
                            << " (DivesBlocked=" << g_evasiveDivesBlocked
                            << ", CurbClamps=" << g_curbClampsApplied << ")"
+                           << " | VehicleGuard=" << (g_vehicleGuardHooked ? "HOOKED" : "PENDING")
+                           << " (Protected=" << g_vehiclesProtected << ")"
                            << " | MaxPedsAddr=0x" << std::hex << g_resolvedMaxPedsAddr
                            << " | PedDensAddr=0x" << std::hex << g_resolvedPedDensAddr << std::dec << "\n"
                            << "WhiskerRaycasts  : TotalFired=" << rStats.totalFired
@@ -860,6 +927,8 @@ void LibertyLifeCore::SyncLiveGameState() {
                           << " | EvasiveDive=" << (g_evasiveDiveHooked ? "HOOKED" : "PENDING")
                           << " (DivesBlocked=" << g_evasiveDivesBlocked
                           << ", CurbClamps=" << g_curbClampsApplied << ")"
+                          << " | VehicleGuard=" << (g_vehicleGuardHooked ? "HOOKED" : "PENDING")
+                          << " (Protected=" << g_vehiclesProtected << ")"
                           << " | WatchdogRecycled=" << m_ghostPool.GetRecycledTimeoutCount()
                           << " | HubEntries=" << m_ghostPool.GetHubDespawnCount() << "\n"
                           << "[FOOTPATH STRETCH BREAKDOWN]\n";

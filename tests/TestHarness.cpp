@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include "../include/GhostPedestrian.h"
+#include "../include/LibertyLife.h"
 #include "../include/Scheduler.h"
 #include "../include/AABBCorridor.h"
 #include "../include/Config.h"
@@ -617,6 +618,18 @@ void Test_CurbSafeRoadBlockAndCrosswalkGates() {
                 "Crosswalk gate whitelist allows crossing road cleanly");
 }
 
+void Test_VehiclePersistenceGuard() {
+    std::cout << "\n=== [TEST 16] Carjacked & Player-Owned Vehicle Persistence ===\n";
+    TEST_ASSERT(GTA3Engine::ShouldPreservePlayerVehicle(true, false, 100.0f),
+                "Player-owned vehicle within 250m is preserved when camera turns away");
+    TEST_ASSERT(GTA3Engine::ShouldPreservePlayerVehicle(false, true, 25.0f),
+                "Vehicle currently being carjacked is preserved");
+    TEST_ASSERT(!GTA3Engine::ShouldPreservePlayerVehicle(false, false, 100.0f),
+                "Unowned ambient traffic can despawn normally");
+    TEST_ASSERT(!GTA3Engine::ShouldPreservePlayerVehicle(true, false, 300.0f * 300.0f),
+                "Player-owned vehicle beyond 250m despawns to avoid pool exhaustion");
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "====================================================================\n";
@@ -640,6 +653,7 @@ int main() {
     Test_ProcessTelemetry_MemoryAndGraph();
     Test_FullMapCoverage_And_2DPedDBPolish();
     Test_CurbSafeRoadBlockAndCrosswalkGates();
+    Test_VehiclePersistenceGuard();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("

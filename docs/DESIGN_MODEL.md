@@ -69,9 +69,9 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
   $$z = \max\left(15,\; \left\lfloor \frac{\text{distance}}{1.4\text{ m/s}} + 10\text{s} + 0.5 \right\rfloor\right)$$
 * **Self-Healing Watchdog:** If a 2D ped exceeds `z` seconds without completing stretch `y`, it is flagged stuck and recycled to a fresh candidate NPC (`WatchdogRecycled`).
 
-### 4.3 Virtual Bus-Stop Fast-Travel
-* **Phase 1:** 2D commuters arriving at a Bus Stop node enter `TRANSIT_WAITING_BUS` / `TRANSIT_SUBWAY` and fast-forward to their destination district stop so `07:00` / `18:00` waves arrive on schedule.
-* **Phase 2:** Real 3D GTA III buses (`Coach` / `Bus`) pull up to those stops to physically board and drop off waiting peds.
+### 4.3 Bus Transit System (Phase 1 Backend + Physical Bus Service)
+* **2D Commuter Fast-Travel:** 2D commuters arriving at a Bus Stop node enter `TRANSIT_WAITING_BUS` / `TRANSIT_SUBWAY` and fast-forward to their destination district stop so `07:00` / `18:00` waves arrive on schedule.
+* **Physical 3D GTA III Bus Service (Pulled into Phase 1):** Real 3D GTA III buses (`Coach` / `Bus`) pull up to designated bus stops along island routes to physically board waiting commuters and drop them off at destination stops—no custom models or animations required.
 
 ### 4.4 The Ped Brain (3D & 2D) & Hub Entry Despawn
 * **3D Brain (Inside `95m / 115m`):**
@@ -98,13 +98,11 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 ---
 
 ## 6. Phase 2 & Remaining Roadmap
-* **Phase 2 — Living City Behaviors:**
-  * Passive, contextual animations at hubs (smoking, eating noodles, loitering outside clubs/diners).
-  * Physical 3D GTA III bus service (`Coach` / `Bus`) stopping at bus stops to pick up/drop off commuters.
-* **Remaining Fixes & Polish:**
-  * Carjacking / abandoned vehicle persistence (preventing recently carjacked/parked vehicles from vanishing when turning the camera away).
-  * In-engine curb-safe evasion hook to eliminate sidewalk-to-road panic jumping.
-  * Public README & release packaging featuring `assets/LibertyLifeLogo.png`, `assets/LibertyLifeIndent.png`, and `assets/OverdriveIndent.png`.
+* **Phase 2 — Custom Passive Animations (Visual Layer):**
+  * Custom contextual animations at hubs (smoking, eating noodles, loitering outside clubs/diners).
+* **Phase 1 Remaining / Polish:**
+  * Physical GTA III Bus/Coach route & stop boarding service (pulled from Phase 2 into Phase 1 backend).
+  * Carjacked / player-owned vehicle persistence guard (`CCarCtrl::PossiblyRemoveVehicle` hook, implemented in `v1.0.8`).
 
 ---
 
