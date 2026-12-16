@@ -83,6 +83,15 @@ add_executable(BackupTool
 )
 target_link_libraries(BackupTool PRIVATE kernel32 advapi32)
 
+# 3b. OverDrive.exe (CurseForge-style GTA III Parameter & Mod Utility GUI)
+add_executable(OverDrive WIN32
+    tools/OverDriveGUI.cpp
+    src/Config.cpp
+    src/OverDrive_Backup.cpp
+    src/OverDrive_Waiver.cpp
+)
+target_link_libraries(OverDrive PRIVATE kernel32 user32 gdi32 shell32 comdlg32 ole32 advapi32)
+
 # 4. TestHarness.exe (Comprehensive Test Suite)
 add_executable(TestHarness
     tests/TestHarness.cpp
