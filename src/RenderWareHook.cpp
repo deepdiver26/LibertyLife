@@ -16,6 +16,8 @@
 
 namespace {
     std::recursive_mutex g_coreMutex;
+    std::mutex g_hudCacheMutex;
+    std::string g_cachedHudText;
 
     template <typename T>
     bool SafeReadMemoryRaw(uintptr_t address, T& outValue) {
@@ -544,30 +546,40 @@ namespace {
                 }
                 EnforceCurbSafePedPool(camX, camY);
 
-                // Render F9 Telemetry HUD in-game when toggled on
-                if (TelemetryHUD::Instance().IsVisible() && (g_mainThreadTicks % 5) == 0) {
-                    TelemetrySnapshot snap{};
+                // Render F9 Telemetry HUD in-game without touching g_coreMutex
+                static bool s_prevHudVisible = false;
+                static DWORD s_lastHudPushMs = 0;
+                bool hudVisible = TelemetryHUD::Instance().IsVisible();
+                if (hudVisible && (!s_prevHudVisible || (now - s_lastHudPushMs) >= 3000)) {
+                    s_lastHudPushMs = now;
+                    std::string hudAscii;
                     {
-                        std::lock_guard<std::recursive_mutex> lock(g_coreMutex);
-                        auto& core = LibertyLifeCore::Instance();
-                        snap.dayName = core.GetScheduler().GetDayName();
-                        snap.phaseName = core.GetScheduler().GetPhaseName();
-                        const AABB3D* dist = core.GetDistricts().FindDistrictByPoint(camX, camY, camZ);
-                        snap.districtName = dist ? dist->name : "Liberty City";
-                        snap.streetName = core.GetCurrentStreetName();
-                        snap.targetLoadTier = core.GetCurrentTargetStreetLoad();
-                        snap.activeGhostPeds = core.GetGhostPool().GetActiveCount();
-                        snap.totalGhostBytes = core.GetGhostPool().TotalMemoryBytes();
-                        snap.uncappedActive = core.GetConfig().uncappedActive;
+                        std::lock_guard<std::mutex> hlock(g_hudCacheMutex);
+                        hudAscii = g_cachedHudText;
                     }
-                    std::string hudAscii = TelemetryHUD::Instance().FormatHudOverlay(snap);
                     if (!hudAscii.empty()) {
-                        std::wstring hudWide(hudAscii.begin(), hudAscii.end());
+                        // Replace ASCII '\n' with GTA III's '~n~' newline token and clamp to 240 chars
+                        std::wstring hudWide;
+                        hudWide.reserve(hudAscii.size() + 16);
+                        for (char ch : hudAscii) {
+                            if (ch == '\n') {
+                                hudWide += L"~n~";
+                            } else {
+                                hudWide.push_back(static_cast<wchar_t>(static_cast<unsigned char>(ch)));
+                            }
+                            if (hudWide.size() >= 240) break;
+                        }
                         auto setHelp = reinterpret_cast<SetHelpMsgFn>(
                             g_isVersion11 ? GTA3Engine::ADDR_SET_HELP_MSG_V11 : GTA3Engine::ADDR_SET_HELP_MSG_V10);
                         setHelp(const_cast<wchar_t*>(hudWide.c_str()), true);
                     }
+                } else if (!hudVisible && s_prevHudVisible) {
+                    wchar_t emptyMsg[2] = L"";
+                    auto setHelp = reinterpret_cast<SetHelpMsgFn>(
+                        g_isVersion11 ? GTA3Engine::ADDR_SET_HELP_MSG_V11 : GTA3Engine::ADDR_SET_HELP_MSG_V10);
+                    setHelp(emptyMsg, true);
                 }
+                s_prevHudVisible = hudVisible;
             }
         }
     }
@@ -936,6 +948,30 @@ void LibertyLifeCore::SyncLiveGameState() {
                 m_ghostPool.SaveToDB(GetIslandDBPath(m_baseDir, m_activeIsland), m_activeIsland);
                 m_ghostPool.SaveToDB(m_baseDir + "LibertyLife_2DPedDB.bin", m_activeIsland);
                 m_ghostPool.SaveToCSV(m_baseDir + "LibertyLife_2DPedDB.csv", m_activeIsland, &LookupDistrictName2D, &m_districtManager);
+            }
+
+            // Update lock-free HUD snapshot cache for F9 overlay
+            {
+                TelemetrySnapshot snap{};
+                snap.dayName = m_scheduler.GetDayName();
+                snap.phaseName = m_scheduler.GetPhaseName();
+                snap.districtName = districtName;
+                snap.streetName = m_currentStreetName;
+                snap.targetLoadTier = m_currentTargetStreetLoad;
+                snap.activeGhostPeds = m_ghostPool.GetActiveCount();
+                snap.totalGhostBytes = m_ghostPool.TotalMemoryBytes();
+                snap.uncappedActive = m_config.uncappedActive;
+                // Format unconditionally for cache
+                const char* loadColor = (snap.targetLoadTier >= 100) ? "~g~" :
+                                        (snap.targetLoadTier >= 30)  ? "~y~" : "~w~";
+                std::ostringstream hoss;
+                hoss << "~b~LibertyLife ~w~| ~y~" << snap.dayName << " ~w~- " << snap.phaseName << "\n"
+                     << "~w~District: ~b~" << snap.districtName << " ~w~| " << snap.streetName << "\n"
+                     << "~w~Load: " << loadColor << snap.targetLoadTier << "/st ~w~| Pool: ~b~"
+                     << snap.activeGhostPeds << " ~w~(" << (snap.totalGhostBytes / 1024) << "KB) | "
+                     << (snap.uncappedActive ? "~r~UNCAPPED" : "~g~SAFE");
+                std::lock_guard<std::mutex> hlock(g_hudCacheMutex);
+                g_cachedHudText = hoss.str();
             }
 
 #ifndef LIBERTYLIFE_NO_TELEMETRY
