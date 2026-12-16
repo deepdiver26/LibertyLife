@@ -60,6 +60,10 @@ bool ConfigManager::LoadConfig(const std::wstring& filePath, LibertyLifeConfig& 
             outConfig.overDriveSafeMode = ParseIniBool(val);
         } else if (key == "OverDrive_UncappedActive") {
             outConfig.uncappedActive = ParseIniBool(val);
+        } else if (key == "OverDrive_HangTimeoutMs") {
+            try {
+                outConfig.hangTimeoutMs = static_cast<uint32_t>(std::stoul(val));
+            } catch (...) {}
         } else if (key == "OverDrive_SessionKey") {
             outConfig.sessionKey = val;
         } else if (key == "BackupDirectory") {
@@ -147,6 +151,9 @@ bool ConfigManager::SaveConfig(const std::wstring& filePath, const LibertyLifeCo
 
     file << "; OverDrive_UncappedActive: High-stress uncapped memory mode (Phase 3).\n";
     file << "OverDrive_UncappedActive = " << (config.uncappedActive ? "1" : "0") << "\n\n";
+
+    file << "; OverDrive_HangTimeoutMs: Terminate frozen gta3.exe after N ms unresponsive (0 = disabled).\n";
+    file << "OverDrive_HangTimeoutMs = " << config.hangTimeoutMs << "\n\n";
 
     file << "; OverDrive_SessionKey: Machine-salted digital liability waiver key.\n";
     file << "OverDrive_SessionKey = " << config.sessionKey << "\n\n";

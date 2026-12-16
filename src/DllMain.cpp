@@ -105,6 +105,7 @@ static void GameLoopThread() {
 
     constexpr DWORD TICK_INTERVAL_MS = 100; // 10 Hz bubble & 2D transit simulation tick
     DWORD lastTick = GetTickCount();
+    uint32_t hangCheckCounter = 0;
 
     while (g_running) {
         DWORD now = GetTickCount();
@@ -113,6 +114,9 @@ static void GameLoopThread() {
         lastTick = now;
 
         LibertyLifeCore::Instance().OnEngineTick(deltaSeconds);
+        if ((++hangCheckCounter % 10) == 0) {
+            OverDriveVEH::PollHangWatchdog(config.hangTimeoutMs);
+        }
         Sleep(TICK_INTERVAL_MS);
     }
 }

@@ -636,6 +636,14 @@ void Test_VehiclePersistenceGuard() {
     SpatialDistrictManager sdm;
     TEST_ASSERT(sdm.CalculateDynamicStreetLoad(nullptr, PHASE_WORK_MORNING, false, &customCfg) == 77,
                 "INI standardRoadTargetLoad respected when dynamicStreetDensity is disabled");
+
+    // Verify OverDrive Hang Watchdog threshold logic
+    TEST_ASSERT(!OverDriveVEH::ShouldTriggerHangWatchdog(14999, 15000),
+                "Hang Watchdog does not fire before timeout");
+    TEST_ASSERT(OverDriveVEH::ShouldTriggerHangWatchdog(15000, 15000),
+                "Hang Watchdog fires when unresponsive >= hangTimeoutMs");
+    TEST_ASSERT(!OverDriveVEH::ShouldTriggerHangWatchdog(60000, 0),
+                "Hang Watchdog stays disabled when hangTimeoutMs is 0");
 }
 
 int main() {

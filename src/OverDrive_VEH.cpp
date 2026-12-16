@@ -224,3 +224,69 @@ LONG WINAPI OverDriveVEH::VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptio
 
     return EXCEPTION_CONTINUE_SEARCH;
 }
+
+bool OverDriveVEH::ShouldTriggerHangWatchdog(ULONGLONG unresponsiveMs, uint32_t hangTimeoutMs) {
+    return (hangTimeoutMs > 0) && (unresponsiveMs >= static_cast<ULONGLONG>(hangTimeoutMs));
+}
+
+static HWND FindCurrentProcessMainWindow() {
+    struct SearchCtx {
+        DWORD pid;
+        HWND hwnd;
+    } ctx{ GetCurrentProcessId(), nullptr };
+
+    EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<SearchCtx*>(lp);
+        DWORD wpid = 0;
+        GetWindowThreadProcessId(h, &wpid);
+        if (wpid == c->pid && IsWindowVisible(h) && GetWindow(h, GW_OWNER) == nullptr) {
+            c->hwnd = h;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+
+    return ctx.hwnd;
+}
+
+void OverDriveVEH::PollHangWatchdog(uint32_t hangTimeoutMs) {
+    if (hangTimeoutMs == 0) return;
+
+    static ULONGLONG s_hangStartMs = 0;
+    HWND hwnd = FindCurrentProcessMainWindow();
+    if (!hwnd) {
+        s_hangStartMs = 0;
+        return;
+    }
+
+    DWORD_PTR res = 0;
+    LRESULT ok = SendMessageTimeoutW(hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, &res);
+    if (ok != 0) {
+        s_hangStartMs = 0;
+        return;
+    }
+
+    ULONGLONG now = GetTickCount64();
+    if (s_hangStartMs == 0) {
+        s_hangStartMs = now;
+        return;
+    }
+
+    ULONGLONG elapsed = now - s_hangStartMs;
+    if (ShouldTriggerHangWatchdog(elapsed, hangTimeoutMs)) {
+        char reason[256] = {};
+        std::snprintf(reason, sizeof(reason),
+                      "HANG_TIMEOUT_WATCHDOG: GTA III main window stopped responding for %llu ms (limit %u ms). Terminating frozen process.",
+                      elapsed, hangTimeoutMs);
+        WriteForensicCrashLog(nullptr, reason);
+
+        wchar_t msg[384] = {};
+        std::swprintf(msg, 384,
+                      L"OverDrive Hang Shield: GTA III froze and stopped responding for %u seconds!\n\n"
+                      L"Forensic details were saved to OverDrive.log.\n"
+                      L"OverDrive will now close the frozen game cleanly.",
+                      static_cast<unsigned>(elapsed / 1000ULL));
+        MessageBoxW(NULL, msg, L"OverDrive Hang Shield: Process Frozen", MB_OK | MB_ICONERROR | MB_SYSTEMMODAL);
+        TerminateProcess(GetCurrentProcess(), 1);
+    }
+}

@@ -8,6 +8,7 @@ struct LibertyLifeConfig {
     uint32_t ghostPoolCapacity = 800;      // Per-island budget: 200 3D + 600 2D tracked
     bool     overDriveSafeMode = true;     // Safe clamping mode
     bool     uncappedActive = false;       // Phase 3 uncapped flag
+    uint32_t hangTimeoutMs = 15000;        // OverDrive freeze watchdog (ms; 0 = disabled)
     std::string sessionKey = "";           // Machine-salted waiver key
     std::string backupDirectory = "../GTA3_OverDrive_Backup/";
     std::string logFilePath = "OverDrive.log";

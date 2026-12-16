@@ -36,6 +36,10 @@ public:
 
     static std::string GetModuleFromAddress(void* address, uintptr_t& outBaseOffset);
 
+    // Hang / Freeze Watchdog: detects unresponsive game window and terminates cleanly after hangTimeoutMs
+    static bool ShouldTriggerHangWatchdog(ULONGLONG unresponsiveMs, uint32_t hangTimeoutMs);
+    static void PollHangWatchdog(uint32_t hangTimeoutMs);
+
 private:
     static PVOID s_pVehHandle;
     static OverDriveTelemetry s_telemetry;

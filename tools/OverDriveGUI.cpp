@@ -40,7 +40,8 @@ namespace {
         ID_BTN_BACKUP  = 119,
         ID_BTN_LOGS    = 120,
         ID_BTN_LAUNCH  = 121,
-        ID_LBL_STATUS  = 122
+        ID_LBL_STATUS  = 122,
+        ID_EDIT_HANG   = 123
     };
 
     HWND g_hwndMain = nullptr;
@@ -76,6 +77,7 @@ namespace {
         SetControlText(ID_EDIT_POP,   std::to_wstring(c.popularStreetTargetLoad));
         SetControlText(ID_EDIT_STD,   std::to_wstring(c.standardRoadTargetLoad));
         SetControlText(ID_EDIT_ALLEY, std::to_wstring(c.secludedAlleyTargetLoad));
+        SetControlText(ID_EDIT_HANG,  std::to_wstring(c.hangTimeoutMs));
 
         wchar_t multBuf[32] = {};
         swprintf_s(multBuf, L"%.2f", c.pedDensityMultiplier);
@@ -99,6 +101,7 @@ namespace {
         c.popularStreetTargetLoad = readUInt(ID_EDIT_POP, 100);
         c.standardRoadTargetLoad  = readUInt(ID_EDIT_STD, 35);
         c.secludedAlleyTargetLoad = readUInt(ID_EDIT_ALLEY, 10);
+        c.hangTimeoutMs           = readUInt(ID_EDIT_HANG, 15000);
         try { c.pedDensityMultiplier = std::stof(GetControlText(ID_EDIT_MULT)); }
         catch (...) { c.pedDensityMultiplier = 1.0f; }
 
@@ -259,6 +262,8 @@ namespace {
 
             AddLabel(L"Ped Density Multiplier:", 16, 144, 190, 20);
             AddEdit(ID_EDIT_MULT, 210, 142, 90, 22);
+            AddLabel(L"Hang Watchdog (ms):", 318, 144, 160, 20);
+            AddEdit(ID_EDIT_HANG, 480, 142, 74, 22);
 
             AddCheck(L"OverDrive Safe Mode (100s clamp)", ID_CHK_SAFE, 16, 176, 240, 22);
             AddCheck(L"Dynamic Street Openness",          ID_CHK_DYN,  270, 176, 200, 22);
