@@ -1,13 +1,13 @@
 ; =====================================================================
 ;  LibertyLife & OverDrive Runtime Subsystem - Inno Setup Script
 ;  Target: Grand Theft Auto III (RenderWare v3.x, Win32 / x86 Architecture)
-;  Author / Lead: SevSaan
+;  Author / Lead: DeepDiver26
 ; =====================================================================
 
 #define MyAppName "LibertyLife & OverDrive Runtime Subsystem"
 #define MyAppVersion "1.0.0"
-#define MyAppPublisher "SevSaan"
-#define MyAppURL "https://github.com/SevSaan/LibertyLife"
+#define MyAppPublisher "DeepDiver26"
+#define MyAppURL "https://github.com/DeepDiver26/LibertyLife"
 
 [Setup]
 AppId={{88A72C31-19AA-4E8D-B096-0B16FE58814C}

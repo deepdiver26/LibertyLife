@@ -1,45 +1,36 @@
-LIBERTYLIFE & OVERDRIVE RUNTIME SUBSYSTEM LICENSE AGREEMENT
+LIBERTYLIFE & OVERDRIVE RUNTIME SUBSYSTEM — LICENSE (ALL RIGHTS RESERVED)
 ================================================================================
-Document Classification: Custom Protective Source-Available Grant
-Target Platform: Grand Theft Auto III (RenderWare v3.x Engine, Win32 / x86 Architecture)
-Author / Engineering Lead: SevSaan
+Copyright (c) 2026 DeepDiver26. All Rights Reserved.
+Repository: https://github.com/deepdiver26/LibertyLife
+Target Platform: Grand Theft Auto III (RenderWare v3.x, Win32 / x86)
 ================================================================================
 
-1. GRANT OF LICENSE
-Subject to the terms and restrictions of this Agreement, the Author hereby grants
-you a personal, non-exclusive, royalty-free, revocable license to:
-  (a) Inspect, study, audit, and analyze the source code (source_LibertyLife.txt);
-  (b) Compile, modify, and run the binary locally on your personal machine solely
-      for use with Grand Theft Auto III (2001);
-  (c) Report diagnostic bugs and crash telemetry back to the official repository.
+1. PROPRIETARY / ALL RIGHTS RESERVED
+All source code, binary `.asi` / `.exe` releases, technical design documents,
+branding assets (`assets/`), and subsystems (including LibertyLife and OverDrive)
+in this repository are the exclusive intellectual property of the Author
+(DeepDiver26).
 
-2. EXPLICIT PORTING & FORKING RESTRICTIONS
-To preserve architectural integrity and protect the author's official roadmap:
-  (a) STRICTLY FORBIDDEN: Adapting, translating, reverse-engineering, backporting,
-      or porting the scheduling architecture, ghost pedestrian pool logic, or
-      OverDrive subsystem to Grand Theft Auto: Vice City (ViceLife Protected).
-  (b) STRICTLY FORBIDDEN: Adapting, translating, reverse-engineering, backporting,
-      or porting the scheduling architecture, ghost pedestrian pool logic, or
-      OverDrive subsystem to Grand Theft Auto: San Andreas (SanAndreasLife Protected).
-  (c) STRICTLY FORBIDDEN: Commercial exploitation, monetized distribution, or
-      uncredited forks/repackaging.
+2. PERMITTED USE & FREE MODPACK BUNDLING
+You are granted a limited, non-exclusive, revocable license to:
+  (a) View and study the source code on GitHub;
+  (b) Download and run the official `.asi` releases locally on your personal
+      machine solely for playing Grand Theft Auto III (2001);
+  (c) Bundle or include the unmodified official `.asi` release inside free,
+      non-commercial GTA III modpacks or installers, PROVIDED THAT:
+        - The mod binaries and this `LICENSE` file remain completely unmodified
+          and are not overwritten or rebranded;
+        - Clear credit/attribution to "DeepDiver26 (LibertyLife)"
+          and a link to https://github.com/deepdiver26/LibertyLife are included.
 
-3. DURATION OF RESTRICTIONS & PRESERVATION OF AUTHOR ROADMAP
-The restrictions set forth in Section 2 shall remain in full force and effect
-until the official public release of "ViceLife" (for Grand Theft Auto: Vice City)
-and "SanAndreasLife" (for Grand Theft Auto: San Andreas) by the original author (SevSaan).
+3. STRICTLY PROHIBITED ACTIONS (NO PLAGIARISM, REBRANDING, OR COMMERCIAL SALE)
+Without explicit prior written permission from the Author, you may NOT:
+  (a) Rebrand, rename, overwrite, or claim any part of LibertyLife or
+      OverDrive as your own work;
+  (b) Copy, fork-and-republish, or extract portions of this codebase or its
+      algorithms into another public or commercial mod or software product;
+  (c) Sell, monetize, paywall, or include this mod in any paid distribution.
 
-4. DEFERRED OPEN-SOURCE GRANT (GPLv3 TRANSITION)
-Upon the formal public release of the trilogy suite (LibertyLife, ViceLife, and
-SanAndreasLife) by SevSaan, all restrictions in Section 2 shall automatically dissolve,
-and the entire codebase across all three projects shall permanently transition to the
-GNU General Public License version 3 (GPLv3).
-
-5. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
-INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR
-ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THIS SOFTWARE.
-OVERDRIVE CLAMPING AND SAFETY LOGIC ARE PROVIDED AS A PROTECTIVE AID, BUT TAMPERING
-WITH UNPROTECTED ENGINE MEMORY CARRIES INHERENT RISKS TO APPLICATION STABILITY.
-DRIVE AT YOUR OWN RISK!
+4. NO WARRANTY
+This software is provided "AS IS", without warranty of any kind, express or
+implied. Use at your own risk; always keep a backup of your GTA III files.

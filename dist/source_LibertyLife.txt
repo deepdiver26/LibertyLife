@@ -1,7 +1,7 @@
 // ================================================================================
 // LIBERTYLIFE & OVERDRIVE RUNTIME SUBSYSTEM - CONSOLIDATED SOURCE DISTRIBUTION
 // Target Platform: Grand Theft Auto III (RenderWare v3.x, Win32 / x86 Architecture)
-// Author / Engineering Lead: SevSaan
+// Author / Engineering Lead: DeepDiver26
 // Phase 1: Per-Island 200/600 Budget, 65/35 Split, 95m/115m Hysteresis, Timeout z
 // ================================================================================
 
