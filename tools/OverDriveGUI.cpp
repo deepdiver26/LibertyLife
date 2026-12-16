@@ -2,6 +2,7 @@
 #include <commdlg.h>
 #include <shlobj.h>
 #include <shellapi.h>
+#include <dwmapi.h>
 #include <string>
 #include <sstream>
 #include <fstream>
@@ -14,6 +15,7 @@
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "dwmapi.lib")
 
 namespace fs = std::filesystem;
 
@@ -44,8 +46,26 @@ namespace {
         ID_EDIT_HANG   = 123
     };
 
+    // Modern Dark Slate & OverDrive Orange Palette
+    constexpr COLORREF COL_BG        = RGB(15, 23, 42);   // #0F172A
+    constexpr COLORREF COL_CARD      = RGB(30, 41, 59);   // #1E293B
+    constexpr COLORREF COL_INPUT     = RGB(11, 17, 32);   // #0B1120
+    constexpr COLORREF COL_BORDER    = RGB(51, 65, 85);   // #334155
+    constexpr COLORREF COL_TEXT      = RGB(226, 232, 240);// #E2E8F0
+    constexpr COLORREF COL_MUTED     = RGB(148, 163, 184);// #94A3B8
+    constexpr COLORREF COL_ACCENT    = RGB(249, 115, 22); // #F97316 (OverDrive Orange)
+    constexpr COLORREF COL_BLUE      = RGB(2, 132, 199);  // #0284C7 (LibertyLife Blue)
+    constexpr COLORREF COL_GREEN     = RGB(5, 150, 105);  // #059669 (Emerald)
+    constexpr COLORREF COL_RED       = RGB(220, 38, 38);  // #DC2626 (Extreme Red)
+    constexpr COLORREF COL_BTN_DARK  = RGB(51, 65, 85);   // #334155
+
     HWND g_hwndMain = nullptr;
     HFONT g_font = nullptr;
+    HFONT g_fontBold = nullptr;
+    HFONT g_fontTitle = nullptr;
+    HBRUSH g_brBg = nullptr;
+    HBRUSH g_brCard = nullptr;
+    HBRUSH g_brInput = nullptr;
     LibertyLifeConfig g_cfg{};
 
     std::wstring GetControlText(int id) {
@@ -121,7 +141,7 @@ namespace {
         if (ConfigManager::LoadConfig(ini, g_cfg)) {
             SetStatus(L"Loaded: " + ini);
         } else {
-            SetStatus(L"No LibertyLife.ini found — showing defaults (click Save to create).");
+            SetStatus(L"No LibertyLife.ini found - showing defaults (click Save to create).");
         }
         PopulateFieldsFromConfig(g_cfg);
     }
@@ -206,23 +226,23 @@ namespace {
     }
 
     HWND AddLabel(const wchar_t* text, int x, int y, int w, int h, int id = 0) {
-        HWND hwnd = CreateWindowW(L"STATIC", text, WS_CHILD | WS_VISIBLE, x, y, w, h, g_hwndMain,
+        HWND hwnd = CreateWindowW(L"STATIC", text, WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, x, y, w, h, g_hwndMain,
                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
         SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
         return hwnd;
     }
 
     HWND AddEdit(int id, int x, int y, int w, int h) {
-        HWND hwnd = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                                    x, y, w, h, g_hwndMain, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
+        HWND hwnd = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+                                  x, y, w, h, g_hwndMain, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
         SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
         return hwnd;
     }
 
     HWND AddBtn(const wchar_t* text, int id, int x, int y, int w, int h) {
-        HWND hwnd = CreateWindowW(L"BUTTON", text, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        HWND hwnd = CreateWindowW(L"BUTTON", text, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                   x, y, w, h, g_hwndMain, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
-        SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+        SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(g_fontBold), TRUE);
         return hwnd;
     }
 
@@ -233,58 +253,184 @@ namespace {
         return hwnd;
     }
 
+    COLORREF GetButtonColor(int id, bool pressed) {
+        COLORREF base = COL_BTN_DARK;
+        if (id == ID_BTN_PRESET_RUSH) base = COL_BLUE;
+        else if (id == ID_BTN_PRESET_EXTR) base = COL_RED;
+        else if (id == ID_BTN_SAVE) base = COL_GREEN;
+        else if (id == ID_BTN_LAUNCH) base = COL_ACCENT;
+
+        if (pressed) {
+            return RGB(GetRValue(base) * 4 / 5, GetGValue(base) * 4 / 5, GetBValue(base) * 4 / 5);
+        }
+        return base;
+    }
+
+    void PaintRoundedCard(HDC hdc, int x, int y, int w, int h, COLORREF fill, COLORREF border) {
+        HBRUSH br = CreateSolidBrush(fill);
+        HPEN pen = CreatePen(PS_SOLID, 1, border);
+        HGDIOBJ oldBr = SelectObject(hdc, br);
+        HGDIOBJ oldPen = SelectObject(hdc, pen);
+        RoundRect(hdc, x, y, x + w, y + h, 10, 10);
+        SelectObject(hdc, oldBr);
+        SelectObject(hdc, oldPen);
+        DeleteObject(br);
+        DeleteObject(pen);
+    }
+
     LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
         case WM_CREATE: {
             g_hwndMain = hwnd;
-            g_font = CreateFontW(15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                                 DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+            BOOL dark = TRUE;
+            DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
 
-            AddLabel(L"GTA III Folder:", 16, 16, 100, 22);
-            AddEdit(ID_EDIT_GTADIR, 120, 14, 340, 24);
-            AddBtn(L"Browse...", ID_BTN_BROWSE, 468, 13, 86, 26);
+            g_brBg    = CreateSolidBrush(COL_BG);
+            g_brCard  = CreateSolidBrush(COL_CARD);
+            g_brInput = CreateSolidBrush(COL_INPUT);
 
-            AddLabel(L"Lottery / Turn Interval (ms):", 16, 54, 190, 20);
-            AddEdit(ID_EDIT_LOTT, 210, 52, 90, 22);
-            AddLabel(L"3D Bubble Budget (peds):", 318, 54, 160, 20);
-            AddEdit(ID_EDIT_3D, 480, 52, 74, 22);
+            g_font      = CreateFontW(15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+            g_fontBold  = CreateFontW(15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+            g_fontTitle = CreateFontW(22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
 
-            AddLabel(L"2D Tracked Budget (peds):", 16, 84, 190, 20);
-            AddEdit(ID_EDIT_2D, 210, 82, 90, 22);
-            AddLabel(L"Open Avenue Target Load:", 318, 84, 160, 20);
-            AddEdit(ID_EDIT_POP, 480, 82, 74, 22);
+            // Directory card controls (y = 74)
+            AddLabel(L"GTA III Folder", 28, 82, 92, 24);
+            AddEdit(ID_EDIT_GTADIR, 126, 82, 344, 24);
+            AddBtn(L"Browse...", ID_BTN_BROWSE, 480, 81, 84, 26);
 
-            AddLabel(L"Standard Road Target Load:", 16, 114, 190, 20);
-            AddEdit(ID_EDIT_STD, 210, 112, 90, 22);
-            AddLabel(L"Secluded Alley Load:", 318, 114, 160, 20);
-            AddEdit(ID_EDIT_ALLEY, 480, 112, 74, 22);
+            // Parameters card controls (y = 124..280)
+            AddLabel(L"Turn / Lottery Interval (ms)", 28, 134, 185, 22);
+            AddEdit(ID_EDIT_LOTT, 218, 134, 84, 22);
+            AddLabel(L"3D Bubble Budget", 322, 134, 150, 22);
+            AddEdit(ID_EDIT_3D, 480, 134, 84, 22);
 
-            AddLabel(L"Ped Density Multiplier:", 16, 144, 190, 20);
-            AddEdit(ID_EDIT_MULT, 210, 142, 90, 22);
-            AddLabel(L"Hang Watchdog (ms):", 318, 144, 160, 20);
-            AddEdit(ID_EDIT_HANG, 480, 142, 74, 22);
+            AddLabel(L"2D Tracked Budget", 28, 164, 185, 22);
+            AddEdit(ID_EDIT_2D, 218, 164, 84, 22);
+            AddLabel(L"Open Avenue Load", 322, 164, 150, 22);
+            AddEdit(ID_EDIT_POP, 480, 164, 84, 22);
 
-            AddCheck(L"OverDrive Safe Mode (100s clamp)", ID_CHK_SAFE, 16, 176, 240, 22);
-            AddCheck(L"Dynamic Street Openness",          ID_CHK_DYN,  270, 176, 200, 22);
-            AddCheck(L"Verbose 1GB Debug Log (DevBuild)", ID_CHK_DEBUG, 16, 202, 240, 22);
-            AddCheck(L"EXTREME Uncapped Mode (Waiver)",   ID_CHK_UNCAP, 270, 202, 250, 22);
+            AddLabel(L"Standard Road Load", 28, 194, 185, 22);
+            AddEdit(ID_EDIT_STD, 218, 194, 84, 22);
+            AddLabel(L"Secluded Alley Load", 322, 194, 150, 22);
+            AddEdit(ID_EDIT_ALLEY, 480, 194, 84, 22);
 
-            AddBtn(L"Preset: Safe Default", ID_BTN_PRESET_SAFE, 16,  238, 168, 28);
-            AddBtn(L"Preset: Rush Hour",    ID_BTN_PRESET_RUSH, 196, 238, 168, 28);
-            AddBtn(L"Preset: EXTREME",      ID_BTN_PRESET_EXTR, 376, 238, 178, 28);
+            AddLabel(L"Ped Density Multiplier", 28, 224, 185, 22);
+            AddEdit(ID_EDIT_MULT, 218, 224, 84, 22);
+            AddLabel(L"Hang Watchdog (ms)", 322, 224, 150, 22);
+            AddEdit(ID_EDIT_HANG, 480, 224, 84, 22);
 
-            AddBtn(L"Save LibertyLife.ini", ID_BTN_SAVE,   16,  278, 168, 32);
-            AddBtn(L"Patch 4GB LAA",        ID_BTN_LAA,    196, 278, 112, 32);
-            AddBtn(L"Verify Backup",        ID_BTN_BACKUP, 316, 278, 114, 32);
-            AddBtn(L"Open Logs",            ID_BTN_LOGS,   438, 278, 116, 32);
+            AddCheck(L"OverDrive Safe Mode (100s clamp)", ID_CHK_SAFE,  28,  256, 255, 22);
+            AddCheck(L"Dynamic Street Openness",          ID_CHK_DYN,   318, 256, 230, 22);
+            AddCheck(L"Verbose 1GB Debug Log (DevBuild)", ID_CHK_DEBUG, 28,  282, 255, 22);
+            AddCheck(L"EXTREME Uncapped Mode (Waiver)",   ID_CHK_UNCAP, 318, 282, 245, 22);
 
-            AddBtn(L"Launch GTA III",       ID_BTN_LAUNCH, 16,  320, 538, 34);
-            AddLabel(L"Ready.", 16, 364, 538, 22, ID_LBL_STATUS);
+            // Action & Preset buttons
+            AddBtn(L"Safe Default",   ID_BTN_PRESET_SAFE, 16,  326, 178, 32);
+            AddBtn(L"Rush Hour",      ID_BTN_PRESET_RUSH, 206, 326, 178, 32);
+            AddBtn(L"EXTREME Mode",   ID_BTN_PRESET_EXTR, 396, 326, 178, 32);
+
+            AddBtn(L"Save LibertyLife.ini", ID_BTN_SAVE,   16,  368, 178, 34);
+            AddBtn(L"Patch 4GB LAA",        ID_BTN_LAA,    206, 368, 116, 34);
+            AddBtn(L"Verify Backup",        ID_BTN_BACKUP, 330, 368, 118, 34);
+            AddBtn(L"Open Logs",            ID_BTN_LOGS,   456, 368, 118, 34);
+
+            AddBtn(L"LAUNCH GTA III",       ID_BTN_LAUNCH, 16,  412, 558, 38);
+            AddLabel(L"Ready.", 22, 458, 546, 22, ID_LBL_STATUS);
 
             SetControlText(ID_EDIT_GTADIR, DetectInitialGtaDir());
             LoadFromSelectedDir();
             return 0;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            FillRect(hdc, &rc, g_brBg);
+
+            // Top OverDrive Banner
+            RECT hdr{ 0, 0, rc.right, 58 };
+            HBRUSH brHdr = CreateSolidBrush(RGB(11, 17, 32));
+            FillRect(hdc, &hdr, brHdr);
+            DeleteObject(brHdr);
+
+            RECT bar{ 0, 56, rc.right, 59 };
+            HBRUSH brBar = CreateSolidBrush(COL_ACCENT);
+            FillRect(hdc, &bar, brBar);
+            DeleteObject(brBar);
+
+            SetBkMode(hdc, TRANSPARENT);
+            SelectObject(hdc, g_fontTitle);
+            SetTextColor(hdc, COL_ACCENT);
+            TextOutW(hdc, 18, 10, L"OVERDRIVE", 9);
+
+            SelectObject(hdc, g_fontBold);
+            SetTextColor(hdc, COL_TEXT);
+            TextOutW(hdc, 140, 14, L"|  GTA III PARAMETER & MOD UTILITY", 34);
+
+            SelectObject(hdc, g_font);
+            SetTextColor(hdc, COL_MUTED);
+            TextOutW(hdc, 18, 35, L"LibertyLife Engine Tuner  -  Extreme Presets, 4GB LAA & Freeze Watchdog", 72);
+
+            // Cards
+            PaintRoundedCard(hdc, 16, 70, 558, 46, COL_CARD, COL_BORDER);
+            PaintRoundedCard(hdc, 16, 124, 558, 190, COL_CARD, COL_BORDER);
+            PaintRoundedCard(hdc, 16, 455, 558, 28, COL_INPUT, COL_BORDER);
+
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_CTLCOLORSTATIC: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            HWND ctrl = reinterpret_cast<HWND>(lParam);
+            int id = GetDlgCtrlID(ctrl);
+            SetBkMode(hdc, TRANSPARENT);
+            if (id == ID_LBL_STATUS) {
+                SetTextColor(hdc, RGB(56, 189, 248)); // #38BDF8
+                return reinterpret_cast<LRESULT>(g_brInput);
+            }
+            SetTextColor(hdc, COL_TEXT);
+            return reinterpret_cast<LRESULT>(g_brCard);
+        }
+        case WM_CTLCOLOREDIT: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetTextColor(hdc, COL_TEXT);
+            SetBkColor(hdc, COL_INPUT);
+            return reinterpret_cast<LRESULT>(g_brInput);
+        }
+        case WM_CTLCOLORBTN: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, COL_TEXT);
+            return reinterpret_cast<LRESULT>(g_brCard);
+        }
+        case WM_DRAWITEM: {
+            auto* dis = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+            if (!dis || dis->CtlType != ODT_BUTTON) break;
+
+            bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+            COLORREF fill = GetButtonColor(static_cast<int>(dis->CtlID), pressed);
+
+            HBRUSH br = CreateSolidBrush(fill);
+            HPEN pen = CreatePen(PS_SOLID, 1, COL_BORDER);
+            HGDIOBJ oldBr = SelectObject(dis->hDC, br);
+            HGDIOBJ oldPen = SelectObject(dis->hDC, pen);
+            RoundRect(dis->hDC, dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom, 8, 8);
+            SelectObject(dis->hDC, oldBr);
+            SelectObject(dis->hDC, oldPen);
+            DeleteObject(br);
+            DeleteObject(pen);
+
+            wchar_t txt[128] = {};
+            GetWindowTextW(dis->hwndItem, txt, 128);
+            SetBkMode(dis->hDC, TRANSPARENT);
+            SetTextColor(dis->hDC, RGB(255, 255, 255));
+            SelectObject(dis->hDC, g_fontBold);
+            DrawTextW(dis->hDC, txt, -1, &dis->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            return TRUE;
         }
         case WM_COMMAND: {
             int id = LOWORD(wParam);
@@ -360,6 +506,11 @@ namespace {
         }
         case WM_DESTROY:
             if (g_font) DeleteObject(g_font);
+            if (g_fontBold) DeleteObject(g_fontBold);
+            if (g_fontTitle) DeleteObject(g_fontTitle);
+            if (g_brBg) DeleteObject(g_brBg);
+            if (g_brCard) DeleteObject(g_brCard);
+            if (g_brInput) DeleteObject(g_brInput);
             PostQuitMessage(0);
             return 0;
         }
@@ -373,14 +524,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.hbrBackground = CreateSolidBrush(COL_BG);
     wc.lpszClassName = L"OverDriveUtilityWnd";
     RegisterClassW(&wc);
 
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName,
-                                L"OverDrive — GTA III Parameter & Mod Utility (LibertyLife)",
+                                L"OverDrive - GTA III Parameter & Mod Utility (LibertyLife)",
                                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                                CW_USEDEFAULT, CW_USEDEFAULT, 580, 428,
+                                CW_USEDEFAULT, CW_USEDEFAULT, 606, 532,
                                 nullptr, nullptr, hInstance, nullptr);
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
