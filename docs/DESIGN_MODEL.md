@@ -102,7 +102,7 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 * **Phase 2 — Custom Passive Animations (Visual Layer):**
   * Custom contextual animations at hubs (smoking, eating noodles, loitering outside clubs/diners).
 * **Phase 1 Remaining / Polish:**
-  * Physical GTA III Bus/Coach route & stop boarding service (pulled from Phase 2 into Phase 1 backend).
+  * Physical GTA III Bus/Coach route & stop boarding service (`BusTransitManager`, 12 stops across Portland/Staunton/Shoreside, implemented in `v1.0.12`).
   * Carjacked / player-owned vehicle persistence guard (`CCarCtrl::PossiblyRemoveVehicle` hook, implemented in `v1.0.8`).
 
 ---
@@ -135,4 +135,4 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 * **`LibertyLife_Status.log` (2s) & `LibertyLife_Debug.log` (10 Hz up to 1 GB):** Real timestamp, in-game day/time, schedule phase, latest saved mission (`GTA3sf*.b`), hook counters, footpath stretch breakdowns, and per-ped traces.
 * **`ProcessTelemetry` (`LibertyLife_Process.log` & `LibertyLife_Telemetry_Graph.html`):** Session start/end, uptime, Working/Peak/Private/Virtual RAM, ASCII RAM chart, and SVG polyline graph.
 * **Release Channels (`D:\LibertyLife_Releases\` & `releases/`):** Timestamped Dev (`-alpha`, full telemetry) and Production (`LIBERTYLIFE_NO_TELEMETRY=1`) `.asi` builds.
-* **Automated Verification (`TestHarness.exe`):** 16 test suites (**118 / 118 tests passing**).
+* **Automated Verification (`TestHarness.exe`):** 17 test suites (**124 / 124 tests passing**).

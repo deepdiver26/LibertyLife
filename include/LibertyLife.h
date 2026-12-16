@@ -6,6 +6,7 @@
 #include "GhostPedestrian.h"
 #include "Scheduler.h"
 #include "AABBCorridor.h"
+#include "BusTransit.h"
 
 // Verified GTA III v1.0 & v1.1 memory addresses (DK22Pac plugin-sdk)
 namespace GTA3Engine {
@@ -87,6 +88,7 @@ public:
     GhostPedestrianPool& GetGhostPool() { return m_ghostPool; }
     TemporalScheduler& GetScheduler() { return m_scheduler; }
     SpatialDistrictManager& GetDistricts() { return m_districtManager; }
+    BusTransitManager& GetBusTransit() { return m_busTransit; }
     const LibertyLifeConfig& GetConfig() const { return m_config; }
 
     bool IsInitialized() const { return m_initialized; }
@@ -104,6 +106,7 @@ private:
     GhostPedestrianPool m_ghostPool;
     TemporalScheduler m_scheduler;
     SpatialDistrictManager m_districtManager;
+    BusTransitManager m_busTransit;
 
     uint32_t m_currentTargetStreetLoad = 35;
     const char* m_currentStreetName = "Liberty City";

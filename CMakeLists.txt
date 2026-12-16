@@ -19,6 +19,7 @@ set(CORE_SOURCES
     src/GhostPedestrian.cpp
     src/Scheduler.cpp
     src/AABBCorridor.cpp
+    src/BusTransit.cpp
     src/Config.cpp
     src/OverDrive_Clamping.cpp
     src/OverDrive_Backup.cpp

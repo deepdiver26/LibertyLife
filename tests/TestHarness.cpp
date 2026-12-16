@@ -646,6 +646,50 @@ void Test_VehiclePersistenceGuard() {
                 "Hang Watchdog stays disabled when hangTimeoutMs is 0");
 }
 
+void Test_Phase1_BusTransitService() {
+    std::cout << "\n=== [TEST 17] Phase 1 Bus Transit Routes, Stop Dwell & Passenger Boarding ===\n";
+    BusTransitManager busMgr;
+    busMgr.InitializeDefaultRoutes();
+
+    TEST_ASSERT(busMgr.GetActiveBusCount(ISLAND_PORTLAND) == 1 &&
+                busMgr.GetActiveBusCount(ISLAND_STAUNTON) == 1 &&
+                busMgr.GetActiveBusCount(ISLAND_SHORESIDE) == 1,
+                "All 3 Liberty City islands have active BusTransit routes");
+
+    const BusStop* portStop = busMgr.FindNearestStop(ISLAND_PORTLAND, 920.0f, -680.0f, 10.0f);
+    TEST_ASSERT(portStop != nullptr && portStop->name == "Chinatown Market",
+                "Nearest Portland bus stop resolves to Chinatown Market");
+
+    // Seed a waiting 2D citizen at Chinatown Market stop (920, -680)
+    GhostPedestrianPool pool;
+    pool.DespawnAndStore(920.0f, -680.0f, ARCHETYPE_CIVILIAN_MALE, PHASE_WORK_MORNING, 2);
+    GhostPedestrian16* seeded = pool.GetPed(0);
+    if (seeded) {
+        seeded->transitFlags = TRANSIT_ACTIVE | TRANSIT_WAITING_BUS | TRANSIT_WORKING_CLASS;
+    }
+
+    // Advance Portland Loop until it arrives at Chinatown Market stop (stop[1]) and boards waiter
+    for (int step = 0; step < 80; ++step) {
+        busMgr.Update(1.0f, ISLAND_PORTLAND, pool, 600.0f + step);
+        if (busMgr.GetTotalBoarded() > 0) break;
+    }
+
+    TEST_ASSERT(busMgr.GetTotalBoarded() == 1,
+                "Waiting 2D citizen boarded Portland Loop at Chinatown Market");
+    TEST_ASSERT(busMgr.GetTotalOnboard(ISLAND_PORTLAND) == 1,
+                "Bus onboard passenger count incremented to 1");
+    TEST_ASSERT(pool.GetPed(0) != nullptr && (pool.GetPed(0)->transitFlags & TRANSIT_WAITING_BUS) == 0,
+                "Boarded citizen cleared TRANSIT_WAITING_BUS flag and moved toward next stop");
+
+    // Dwell 6+ seconds and continue to Red Light District so passenger disembarks
+    for (int step = 0; step < 40; ++step) {
+        busMgr.Update(1.0f, ISLAND_PORTLAND, pool, 700.0f + step);
+        if (busMgr.GetTotalDisembarked() > 0) break;
+    }
+    TEST_ASSERT(busMgr.GetTotalDisembarked() >= 1,
+                "Boarded passenger disembarked cleanly at downstream bus stop");
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "====================================================================\n";
@@ -670,6 +714,7 @@ int main() {
     Test_FullMapCoverage_And_2DPedDBPolish();
     Test_CurbSafeRoadBlockAndCrosswalkGates();
     Test_VehiclePersistenceGuard();
+    Test_Phase1_BusTransitService();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("

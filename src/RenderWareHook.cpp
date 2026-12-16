@@ -905,6 +905,7 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
     m_districtManager.InitializeDefaultDistricts();
     m_districtManager.InitializeStreetCorridors();
     m_districtManager.InitializeCrosswalkGates();
+    m_busTransit.InitializeDefaultRoutes();
 
     size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
     size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
@@ -1082,6 +1083,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << " (65%) | Standby=" << m_ghostPool.GetStandbyClassCount() << " (35%)\n"
                            << "WatchdogRecycled : " << m_ghostPool.GetRecycledTimeoutCount()
                            << " | HubEntries: " << m_ghostPool.GetHubDespawnCount() << "\n"
+                           << "BusTransit       : " << m_busTransit.GetStatusSummary(m_activeIsland) << "\n"
                            << "CamPos           : (" << camX << ", " << camY << ", " << camZ << ")\n"
                            << "Hooks            : AddPed=" << (g_addPedHooked ? "HOOKED" : "PENDING")
                            << " (Calls=" << g_addPedCalls << ", Overridden=" << g_addPedOverridden
@@ -1232,6 +1234,12 @@ void LibertyLifeCore::OnEngineTick(float deltaSeconds) {
             deltaSeconds,
             m_scheduler.GetTotalInGameMinutes(),
             m_districtManager.GetWaypointsForIsland(m_activeIsland)
+        );
+        m_busTransit.Update(
+            deltaSeconds,
+            m_activeIsland,
+            m_ghostPool,
+            m_scheduler.GetTotalInGameMinutes() * 60.0f
         );
         if (m_scheduler.CheckLotteryTrigger(m_config.cPedTurnLNPCLott)) {
             ExecuteLotteryTick();
