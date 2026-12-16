@@ -1,0 +1,34 @@
+LIBERTYLIFE & OVERDRIVE RUNTIME SUBSYSTEM — LICENSE (ALL RIGHTS RESERVED)
+================================================================================
+Copyright (c) 2026 SevSaan / deepdiver26. All Rights Reserved.
+Repository: https://github.com/deepdiver26/LibertyLife
+Target Platform: Grand Theft Auto III (RenderWare v3.x, Win32 / x86)
+================================================================================
+
+1. PROPRIETARY / ALL RIGHTS RESERVED
+All source code, binary `.asi` / `.exe` releases, technical design documents,
+branding assets (`assets/`), and subsystems (including LibertyLife and OverDrive)
+in this repository are the exclusive intellectual property of the Author
+(SevSaan / deepdiver26).
+
+2. PERMITTED PERSONAL USE ONLY
+You are granted a limited, non-exclusive, non-transferable, revocable license
+strictly to:
+  (a) View and study the source code on GitHub;
+  (b) Download and run the official `.asi` releases locally on your personal
+      machine solely for playing Grand Theft Auto III (2001).
+
+3. STRICTLY PROHIBITED ACTIONS (NO COPYING OR REDISTRIBUTION)
+Without explicit prior written permission from the Author, you may NOT:
+  (a) Copy, clone-and-reupload, mirror, or redistribute the source code or
+      compiled `.asi` / `.exe` binaries on any website, mod portal, forum,
+      Discord server, or repository;
+  (b) Rebrand, repackage, fork-and-publish, or claim any part of LibertyLife
+      or OverDrive as your own work;
+  (c) Use any portion of this codebase or its algorithms in another public or
+      commercial mod, software product, or distribution;
+  (d) Sell, monetize, or bundle this mod inside modpacks or installers.
+
+4. NO WARRANTY
+This software is provided "AS IS", without warranty of any kind, express or
+implied. Use at your own risk; always keep a backup of your GTA III files.
