@@ -52,9 +52,15 @@ public:
     std::vector<BusRouteUnit>& GetRoutesMutable() { return m_routes; }
 
     size_t GetActiveBusCount(IslandID island) const;
+    size_t GetActive3DBusCount(IslandID island) const;
     uint64_t GetTotalBoarded() const { return m_totalBoarded; }
     uint64_t GetTotalDisembarked() const { return m_totalDisembarked; }
     uint32_t GetTotalOnboard(IslandID island) const;
+
+    static constexpr float BUS_3D_SPAWN_RADIUS   = 95.0f;
+    static constexpr float BUS_3D_DESPAWN_RADIUS = 115.0f;
+    static bool ShouldReconstituteBus3D(float distSq) { return distSq <= (BUS_3D_SPAWN_RADIUS * BUS_3D_SPAWN_RADIUS); }
+    static bool ShouldDeallocateBus3D(float distSq)   { return distSq > (BUS_3D_DESPAWN_RADIUS * BUS_3D_DESPAWN_RADIUS); }
 
     const BusStop* FindNearestStop(IslandID island, float x, float y, float maxRadiusMeters) const;
     std::string GetStatusSummary(IslandID island) const;

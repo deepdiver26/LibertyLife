@@ -134,18 +134,21 @@ void BusTransitManager::Update(
         const float dx = targetStop.x - bus.x;
         const float dy = targetStop.y - bus.y;
         const float distSq = dx * dx + dy * dy;
+        const float arrivalSq = (bus.linkedVehiclePtr != nullptr) ? (15.0f * 15.0f) : STOP_ARRIVAL_RADIUS_SQ;
 
-        if (distSq <= STOP_ARRIVAL_RADIUS_SQ) {
-            bus.x = targetStop.x;
-            bus.y = targetStop.y;
-            bus.z = targetStop.z;
+        if (distSq <= arrivalSq) {
+            if (bus.linkedVehiclePtr == nullptr) {
+                bus.x = targetStop.x;
+                bus.y = targetStop.y;
+                bus.z = targetStop.z;
+            }
             bus.state = BusState::BOARDING_AT_STOP;
             bus.dwellTimerSec = STOP_DWELL_SECONDS;
 
             if (bus.island == activeIsland) {
                 ProcessStopExchange(bus, targetStop, ghostPool, simClockSec);
             }
-        } else {
+        } else if (bus.linkedVehiclePtr == nullptr) {
             const float dist = std::sqrt(distSq);
             const float step = bus.speedMps * deltaSeconds;
             if (step >= dist) {
@@ -191,6 +194,14 @@ size_t BusTransitManager::GetActiveBusCount(IslandID island) const {
     return count;
 }
 
+size_t BusTransitManager::GetActive3DBusCount(IslandID island) const {
+    size_t count = 0;
+    for (const auto& bus : m_routes) {
+        if (bus.island == island && bus.linkedVehiclePtr != nullptr) count++;
+    }
+    return count;
+}
+
 uint32_t BusTransitManager::GetTotalOnboard(IslandID island) const {
     uint32_t total = 0;
     for (const auto& bus : m_routes) {
@@ -226,6 +237,7 @@ std::string BusTransitManager::GetStatusSummary(IslandID island) const {
         std::ostringstream oss;
         oss << bus.routeName << " ["
             << (bus.state == BusState::BOARDING_AT_STOP ? "BOARDING" : "EN_ROUTE")
+            << (bus.linkedVehiclePtr ? ", 3D_ACTIVE" : ", 2D_SIM")
             << " -> " << nextStop
             << ", Onboard=" << bus.onboardPassengers << "/" << bus.capacity
             << ", Boarded=" << m_totalBoarded

@@ -59,6 +59,15 @@ namespace GTA3Engine {
     constexpr uintptr_t ADDR_POSSIBLY_REMOVE_VEH  = 0x00418430;
     constexpr float     PLAYER_VEH_PROTECT_DIST_SQ = 250.0f * 250.0f;
 
+    // Physical 3D Bus/Coach transit (v1.1 verified)
+    constexpr int32_t   MODEL_BUS                 = 121;
+    constexpr int32_t   MODEL_COACH               = 127;
+    constexpr uintptr_t ADDR_REQUEST_MODEL_V11    = 0x00407E70;
+    constexpr uintptr_t ADDR_VEHICLE_POOL_V11     = 0x00880DD8;
+    constexpr uintptr_t ADDR_CHOOSE_CAR_MODEL_V11 = 0x00417EC0;
+    constexpr uintptr_t CVEH_STRIDE               = 0x5A8;
+    constexpr uintptr_t CVEH_OFFSET_MODEL_INDEX   = 0x5C;
+
     // CHud::SetHelpMessage(wchar_t* message, bool quick)
     constexpr uintptr_t ADDR_SET_HELP_MSG_V10     = 0x005051E0;
     constexpr uintptr_t ADDR_SET_HELP_MSG_V11     = 0x005052C0;

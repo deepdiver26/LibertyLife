@@ -688,6 +688,14 @@ void Test_Phase1_BusTransitService() {
     }
     TEST_ASSERT(busMgr.GetTotalDisembarked() >= 1,
                 "Boarded passenger disembarked cleanly at downstream bus stop");
+
+    // 3D Coach/Bus reconstitution & 95m/115m hysteresis checks
+    TEST_ASSERT(BusTransitManager::ShouldReconstituteBus3D(90.0f * 90.0f),
+                "Bus within 95m triggers 3D reconstitution");
+    TEST_ASSERT(!BusTransitManager::ShouldDeallocateBus3D(105.0f * 105.0f),
+                "Bus at 105m stays 3D inside 95m/115m hysteresis buffer");
+    TEST_ASSERT(BusTransitManager::ShouldDeallocateBus3D(120.0f * 120.0f),
+                "Bus beyond 115m cleanly deallocates back to 2D");
 }
 
 int main() {

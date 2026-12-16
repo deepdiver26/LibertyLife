@@ -236,6 +236,16 @@ namespace {
 
     constexpr uintptr_t CVEH_OFFSET_FLAGS3 = 0x1F7; // bHasBeenOwnedByPlayer (0x04), bIsBeingCarJacked (0x10)
 
+    using ChooseCarModelFn = int32_t(__cdecl*)(int32_t arg0, int32_t* arg1, int32_t* arg2);
+    using RequestModelFn   = void(__cdecl*)(int32_t modelId, int32_t flags);
+    ChooseCarModelFn g_origChooseCarModel = nullptr;
+    bool g_chooseCarModelHooked = false;
+    bool g_need3DBusSpawn = false;
+    DWORD g_lastBusInjectMs = 0;
+    uint64_t g_bus3DSpawnedCount = 0;
+
+    bool IsModelLoadedInStreaming(uint32_t modelId);
+
     void __cdecl Hooked_PossiblyRemoveVehicle(void* pVehicle) {
         if (pVehicle != nullptr) {
             uintptr_t base = reinterpret_cast<uintptr_t>(pVehicle);
@@ -249,14 +259,132 @@ namespace {
                 const bool owned = (flags3 & 0x04) != 0;
                 const bool jacked = (flags3 & 0x10) != 0;
                 const float dx = vx - camX, dy = vy - camY;
-                if (GTA3Engine::ShouldPreservePlayerVehicle(owned, jacked, dx * dx + dy * dy)) {
+                const float distSq = dx * dx + dy * dy;
+                if (GTA3Engine::ShouldPreservePlayerVehicle(owned, jacked, distSq)) {
                     g_vehiclesProtected++;
                     return; // Keep carjacked / player-driven vehicle persisted within 250m
+                }
+                // Preserve active 3D route Bus/Coach while inside 115m hysteresis bubble
+                int16_t modelId = -1;
+                if (SafeReadMemory(base + GTA3Engine::CVEH_OFFSET_MODEL_INDEX, modelId) &&
+                    (modelId == GTA3Engine::MODEL_BUS || modelId == GTA3Engine::MODEL_COACH) &&
+                    !BusTransitManager::ShouldDeallocateBus3D(distSq)) {
+                    g_vehiclesProtected++;
+                    return;
                 }
             }
         }
         if (g_origPossiblyRemoveVeh) {
             g_origPossiblyRemoveVeh(pVehicle);
+        }
+    }
+
+    int32_t __cdecl Hooked_ChooseCarModel(int32_t arg0, int32_t* arg1, int32_t* arg2) {
+        int32_t model = g_origChooseCarModel ? g_origChooseCarModel(arg0, arg1, arg2) : -1;
+        if (g_need3DBusSpawn && g_isVersion11) {
+            DWORD now = GetTickCount();
+            if ((now - g_lastBusInjectMs) >= 5000 && IsModelLoadedInStreaming(GTA3Engine::MODEL_BUS)) {
+                g_need3DBusSpawn = false;
+                g_lastBusInjectMs = now;
+                g_bus3DSpawnedCount++;
+                return GTA3Engine::MODEL_BUS;
+            }
+        }
+        return model;
+    }
+
+    void InstallChooseCarModelHook() {
+        if (g_chooseCarModelHooked || !g_isVersion11) return;
+        uintptr_t targetAddr = GTA3Engine::ADDR_CHOOSE_CAR_MODEL_V11;
+        BYTE pro[5] = {};
+        for (int i = 0; i < 5; ++i) {
+            if (!SafeReadMemory(targetAddr + i, pro[i])) return;
+        }
+        // Verify 5-byte prologue: 53 55 83 EC 10
+        if (pro[0] != 0x53 || pro[1] != 0x55 || pro[2] != 0x83 || pro[3] != 0xEC || pro[4] != 0x10) return;
+
+        BYTE* tramp = AllocTrampoline(24);
+        if (!tramp) return;
+        std::memcpy(tramp, reinterpret_cast<void*>(targetAddr), 5);
+        tramp[5] = 0xE9;
+        int32_t jmpBackRel = static_cast<int32_t>((targetAddr + 5) - (reinterpret_cast<uintptr_t>(tramp) + 10));
+        std::memcpy(&tramp[6], &jmpBackRel, 4);
+        FlushInstructionCache(GetCurrentProcess(), tramp, 16);
+        g_origChooseCarModel = reinterpret_cast<ChooseCarModelFn>(static_cast<void*>(tramp));
+
+        if (PatchDetourJump(targetAddr, reinterpret_cast<void*>(&Hooked_ChooseCarModel), 5)) {
+            g_chooseCarModelHooked = true;
+        }
+    }
+
+    void SyncLive3DBuses(float camX, float camY) {
+        if (!g_isVersion11) return;
+        uintptr_t poolPtr = 0;
+        if (!SafeReadMemory(GTA3Engine::ADDR_VEHICLE_POOL_V11, poolPtr) || poolPtr == 0) return;
+
+        uintptr_t objectsBase = 0;
+        uintptr_t byteMapBase = 0;
+        int32_t poolSize = 0;
+        if (!SafeReadMemory(poolPtr + 0x0, objectsBase) || objectsBase == 0 ||
+            !SafeReadMemory(poolPtr + 0x4, byteMapBase) || byteMapBase == 0 ||
+            !SafeReadMemory(poolPtr + 0x8, poolSize) || poolSize <= 0 || poolSize > 256) {
+            return;
+        }
+
+        void* foundBus = nullptr;
+        float foundX = 0.0f, foundY = 0.0f, foundZ = 0.0f;
+        float bestDistSq = BusTransitManager::BUS_3D_DESPAWN_RADIUS * BusTransitManager::BUS_3D_DESPAWN_RADIUS;
+
+        for (int32_t i = 0; i < poolSize; ++i) {
+            uint8_t flags = 0x80;
+            if (!SafeReadMemory(byteMapBase + static_cast<uintptr_t>(i), flags) || (flags & 0x80) != 0) {
+                continue;
+            }
+            uintptr_t veh = objectsBase + static_cast<uintptr_t>(i) * GTA3Engine::CVEH_STRIDE;
+            int16_t modelId = -1;
+            if (!SafeReadMemory(veh + GTA3Engine::CVEH_OFFSET_MODEL_INDEX, modelId)) continue;
+            if (modelId != GTA3Engine::MODEL_BUS && modelId != GTA3Engine::MODEL_COACH) continue;
+
+            float vx = 0.0f, vy = 0.0f, vz = 0.0f;
+            if (!SafeReadMemory(veh + CPED_OFFSET_POS, vx) ||
+                !SafeReadMemory(veh + CPED_OFFSET_POS + 4, vy) ||
+                !SafeReadMemory(veh + CPED_OFFSET_POS + 8, vz)) {
+                continue;
+            }
+            float dx = vx - camX, dy = vy - camY;
+            float dSq = dx * dx + dy * dy;
+            if (dSq <= bestDistSq) {
+                bestDistSq = dSq;
+                foundBus = reinterpret_cast<void*>(veh);
+                foundX = vx; foundY = vy; foundZ = vz;
+            }
+        }
+
+        auto& core = LibertyLifeCore::Instance();
+        IslandID activeIsland = core.GetActiveIsland();
+        auto& routes = core.GetBusTransit().GetRoutesMutable();
+        for (auto& bus : routes) {
+            if (bus.island != activeIsland) continue;
+            if (foundBus != nullptr) {
+                bus.linkedVehiclePtr = foundBus;
+                bus.x = foundX;
+                bus.y = foundY;
+                bus.z = foundZ;
+                g_need3DBusSpawn = false;
+            } else {
+                bus.linkedVehiclePtr = nullptr;
+                float bdx = bus.x - camX, bdy = bus.y - camY;
+                // Reconstitute physical 3D bus if route unit is within 95m (or request streaming)
+                if (BusTransitManager::ShouldReconstituteBus3D(bdx * bdx + bdy * bdy)) {
+                    if (!IsModelLoadedInStreaming(GTA3Engine::MODEL_BUS)) {
+                        auto reqFn = reinterpret_cast<RequestModelFn>(GTA3Engine::ADDR_REQUEST_MODEL_V11);
+                        reqFn(GTA3Engine::MODEL_BUS, 0);
+                    } else {
+                        g_need3DBusSpawn = true;
+                    }
+                }
+            }
+            break;
         }
     }
 
@@ -527,6 +655,7 @@ namespace {
             if (!g_addPedHooked) InstallAddPedHook();
             if (!g_evasiveDiveHooked) InstallSetEvasiveDiveHook();
             if (!g_vehicleGuardHooked) InstallVehicleGuardHook();
+            if (!g_chooseCarModelHooked) InstallChooseCarModelHook();
         }
 
         g_mainStage = "PENDING_OBJ";
@@ -578,6 +707,7 @@ namespace {
                 }
                 g_mainStage = "CURB_POOL_ENTER";
                 EnforceCurbSafePedPool(camX, camY, true);
+                SyncLive3DBuses(camX, camY);
                 g_mainStage = "CURB_POOL_EXIT";
 
                 // Render F9 Telemetry HUD in-game only after user presses F9 (never auto-flash on load)

@@ -102,7 +102,7 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 * **Phase 2 — Custom Passive Animations (Visual Layer):**
   * Custom contextual animations at hubs (smoking, eating noodles, loitering outside clubs/diners).
 * **Phase 1 Remaining / Polish:**
-  * Physical GTA III Bus/Coach route & stop boarding service (`BusTransitManager`, 12 stops across Portland/Staunton/Shoreside, implemented in `v1.0.12`).
+  * Physical GTA III Bus/Coach route & stop boarding service (`BusTransitManager`, 12 stops across Portland/Staunton/Shoreside + `CCarCtrl::ChooseModel` `BUS`/`COACH` 3D reconstitution & `95m/115m` hysteresis sync, implemented in `v1.0.12`).
   * Carjacked / player-owned vehicle persistence guard (`CCarCtrl::PossiblyRemoveVehicle` hook, implemented in `v1.0.8`).
 
 ---
@@ -116,7 +116,8 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 | `CPopulation::AddPed` | `0x004F5280` | `0x004F5330` | 7-byte detour; swaps ambient on-foot ped models (`default.ide` / `CStreaming` checked) & queues Working Class objectives |
 | `CPopulation::RemovePed` | `0x004F56F0` | `0x004F57A0` | 5-byte detour; prunes pending objectives & captures despawning peds into 2D `GhostPedestrianPool` |
 | `CPed::SetEvasiveDive` | `0x004D33A0` | `0x004D3440` | 5-byte `__thiscall` detour; blocks road-bound panic dives and steers `pedType` `4..15` inward toward sidewalk |
-| `CCarCtrl::PossiblyRemoveVehicle` | `0x00418430` | `0x00418430` | 5-byte detour; preserves player-owned (`+0x1F7 & 0x04`) and carjacked (`& 0x10`) vehicles within `250m` |
+| `CCarCtrl::PossiblyRemoveVehicle` | `0x00418430` | `0x00418430` | 5-byte detour; preserves player-owned (`+0x1F7 & 0x04`) and carjacked (`& 0x10`) vehicles within `250m` + active 3D buses within `115m` |
+| `CCarCtrl::ChooseModel` | `—` | `0x00417EC0` | Injects streamed `BUS` (`121`) into ambient traffic when active `BusRouteUnit` enters `95m` 3D bubble |
 | `CPed::SetObjective` | `0x004D8A90` | `0x004D8B30` | Assigns `OBJECTIVE_GOTO_AREA_ON_FOOT` (`21`) only when `m_bInVehicle` (`+0x314`) is `0` |
 | `CWorld::ProcessLineOfSight` | `0x004AF970` | `0x004AFA60` | Real main-thread `±30°` whisker collision checks (`RealLOS`) from active walking 3D peds |
 | `CPathFind::FindNodeClosestToCoors` | `0x0042CC30` | `0x0042CC30` | 5-arg road/sidewalk node queries against `ThePaths` (`0x008F6754` v1.0 / `0x008F690C` v1.1) |
@@ -135,4 +136,4 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 * **`LibertyLife_Status.log` (2s) & `LibertyLife_Debug.log` (10 Hz up to 1 GB):** Real timestamp, in-game day/time, schedule phase, latest saved mission (`GTA3sf*.b`), hook counters, footpath stretch breakdowns, and per-ped traces.
 * **`ProcessTelemetry` (`LibertyLife_Process.log` & `LibertyLife_Telemetry_Graph.html`):** Session start/end, uptime, Working/Peak/Private/Virtual RAM, ASCII RAM chart, and SVG polyline graph.
 * **Release Channels (`D:\LibertyLife_Releases\` & `releases/`):** Timestamped Dev (`-alpha`, full telemetry) and Production (`LIBERTYLIFE_NO_TELEMETRY=1`) `.asi` builds.
-* **Automated Verification (`TestHarness.exe`):** 17 test suites (**124 / 124 tests passing**).
+* **Automated Verification (`TestHarness.exe`):** 17 test suites (**127 / 127 tests passing**).
