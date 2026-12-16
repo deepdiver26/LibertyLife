@@ -11,23 +11,25 @@ branding assets (`assets/`), and subsystems (including LibertyLife and OverDrive
 in this repository are the exclusive intellectual property of the Author
 (SevSaan / deepdiver26).
 
-2. PERMITTED PERSONAL USE ONLY
-You are granted a limited, non-exclusive, non-transferable, revocable license
-strictly to:
+2. PERMITTED USE & FREE MODPACK BUNDLING
+You are granted a limited, non-exclusive, revocable license to:
   (a) View and study the source code on GitHub;
   (b) Download and run the official `.asi` releases locally on your personal
-      machine solely for playing Grand Theft Auto III (2001).
+      machine solely for playing Grand Theft Auto III (2001);
+  (c) Bundle or include the unmodified official `.asi` release inside free,
+      non-commercial GTA III modpacks or installers, PROVIDED THAT:
+        - The mod binaries and this `LICENSE` file remain completely unmodified
+          and are not overwritten or rebranded;
+        - Clear credit/attribution to "SevSaan / deepdiver26 (LibertyLife)"
+          and a link to https://github.com/deepdiver26/LibertyLife are included.
 
-3. STRICTLY PROHIBITED ACTIONS (NO COPYING OR REDISTRIBUTION)
+3. STRICTLY PROHIBITED ACTIONS (NO PLAGIARISM, REBRANDING, OR COMMERCIAL SALE)
 Without explicit prior written permission from the Author, you may NOT:
-  (a) Copy, clone-and-reupload, mirror, or redistribute the source code or
-      compiled `.asi` / `.exe` binaries on any website, mod portal, forum,
-      Discord server, or repository;
-  (b) Rebrand, repackage, fork-and-publish, or claim any part of LibertyLife
-      or OverDrive as your own work;
-  (c) Use any portion of this codebase or its algorithms in another public or
-      commercial mod, software product, or distribution;
-  (d) Sell, monetize, or bundle this mod inside modpacks or installers.
+  (a) Rebrand, rename, overwrite, or claim any part of LibertyLife or
+      OverDrive as your own work;
+  (b) Copy, fork-and-republish, or extract portions of this codebase or its
+      algorithms into another public or commercial mod or software product;
+  (c) Sell, monetize, paywall, or include this mod in any paid distribution.
 
 4. NO WARRANTY
 This software is provided "AS IS", without warranty of any kind, express or
