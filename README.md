@@ -1,156 +1,98 @@
-# LibertyLife & OverDrive Runtime Subsystem
-### Grand Theft Auto III (RenderWare v3.x, Win32 / x86 Architecture)
-**Author / Engineering Lead:** SevSaan  
-**Distribution Channel:** Inno Setup Native Executable Pipeline  
-**Document Classification:** Internal Technical Design Document (TDD) Implementation  
+<p align="center">
+  <img src="assets/LibertyLifeIndent.png" alt="LibertyLife Banner" width="640" />
+</p>
+
+<p align="center">
+  <img src="assets/LibertyLifeLogo.png" alt="LibertyLife Logo" width="120" />
+</p>
+
+<h1 align="center">LibertyLife & OverDrive Runtime Subsystem</h1>
+
+<p align="center">
+  <strong>Living City Population &amp; Transit Simulation for Grand Theft Auto III (Win32 / x86, v1.0 &amp; v1.1)</strong><br/>
+  Built in native C++17 (<code>LibertyLife.asi</code>) with main-thread RenderWare/GTA III engine hooks and OverDrive crash protection.
+</p>
 
 ---
 
-## 🚀 Architectural Overview
+## Overview
 
-LibertyLife replaces the primitive ephemeral spawning mechanics of vanilla GTA III with a deterministic, lightweight urban transit simulation built in native C++ (`LibertyLife.asi`), governed by the **OverDrive** diagnostic and crash-shield subsystem.
+**LibertyLife** replaces GTA III's ephemeral camera-cone pedestrian spawner with a persistent, schedule-driven city simulation—while keeping story missions, cops, and vehicle traffic intact.
 
-```
-                           +---------------------------------------+
-                           |     Modulo-7 Real-Time Game Clock     |
-                           |  (Mon, Tue, Wed, Thu, Fri, Sat, Sun)  |
-                           +---------------------------------------+
-                                               │
-                  ┌────────────────────────────┴────────────────────────────┐
-                  ▼                                                         ▼
-+------------------------------------+                    +------------------------------------+
-|   Industrial / Commercial Corridors|                    |       Red-Light / Leisure Zones    |
-|  (Portland Harbor, Torrington)     |                    |       (Hepburn Heights, Shore)     |
-|  Peak: 07:00 - 09:30 & 17:00       |                    |       Peak: 22:00 - 04:00          |
-+------------------------------------+                    +------------------------------------+
-                  │                                                         │
-                  └────────────────────────────┬────────────────────────────┘
-                                               ▼
-                           +---------------------------------------+
-                           |      Active Simulation Dispatcher     |
-                           +---------------------------------------+
-                                 │                           │
-            In Visual Frustum    │                           │    Beyond View Cone
-                                 ▼                           ▼
-                  +----------------------+           +-------------------------------+
-                  | Full RenderWare Ped  |           | 16-Byte Ghost Pedestrian Pool |
-                  | (Colliders, Anims,   |           | (Compressed Coordinate Vector,|
-                  |  Skeletal Bones)     |           |  Schedule ID, Route Target)   |
-                  +----------------------+           +-------------------------------+
-```
+Instead of despawning citizens into the void when you turn around, off-screen pedestrians transition seamlessly into a **16-byte 2D simulation pool** (`800` citizens per island in `12.5 KB` of RAM, zero video memory) and reconstitute back into 3D as you approach.
 
 ---
 
-## 📦 Subsystems & Implemented Modules
+## Key Features (`v1.0.7`)
 
-### 1. 16-Byte Ghost Pedestrian Pool (`GhostPedestrian16`)
-- Memory footprint: **Exactly 16 bytes per citizen** (`static_assert(sizeof(GhostPedestrian16) == 16)`).
-- 512+ off-screen citizens navigating Liberty City simultaneously in under 8 KB of RAM.
-- Coordinate compression: Sub-decimeter (6.25 cm) fixed-point mapping over [-2048, 2048] world bounds.
-- Dynamic frustum arbitration & proximity reconstitution when the player approaches within 75 meters.
+### 1. Living City Schedules & Citizen Classes
+* **65% Working Class / 35% Standby Class:** Working citizens commute from residential districts at **07:00** to industrial/commercial hubs, drift toward food/market plazas at **Lunch** and **Dinner**, and return home around **18:00 (6 PM)**. Standby locals populate parks, neighborhoods, and nightlife strips.
+* **Modulo-7 Weekly Cycle:** Synchronized with GTA III's live clock (`CClock`), tracking weekday rush hours vs. weekend leisure shifts.
+* **Dynamic Street Density:** Open avenues and popular plazas (e.g., *Bedford Point Grand Avenue*, *Torrington Financial Plaza*, *Chinatown Market Plaza*, *Red Light Promenade*) scale up to **100 peds/street** at peak hours, while back-alleys scale down to `10`.
 
-### 2. Modulo-7 Temporal Routine Scheduler
-- Tracks a 7-day cyclical calendar (Monday through Sunday) linked to the GTA III day-night cycle.
-- Clock ratio: 1 real-world second = 1 in-game minute; 24 real minutes = 1 in-game day.
-- Shift schedules:
-  - **07:00–09:30:** Morning Commute (Saint Mark's / Hepburn Heights -> Portland Harbor / Industrial).
-  - **12:00–13:30:** Lunchtime Drift (Offices -> Diners and street vendors).
-  - **17:00–19:30:** Evening Egress (Industrial -> Residential).
-  - **Weekend Shift (Fri 22:00–Sun):** Factories empty completely; Red-Light / Leisure density increases up to +300%.
+### 2. Per-Island `95m / 115m` Hysteresis & `16-Byte` 2D Pool
+* **200 Visible 3D Peds + 600 Tracked 2D Peds** per island (`800` total, `12,800 bytes`).
+* **Hysteresis Buffer:** Reconstitutes `2D → 3D` at `95m` and deallocates `3D → 2D` at `115m` to eliminate boundary pop-in/out flickering.
+* **Per-Stretch Timeout (`z`):** Every footpath stretch computes a dynamic timeout; stuck off-screen 2D peds are recycled automatically.
+* **`2DPedDB` Persistence:** Saves per-island state (`LibertyLife_2DPedDB_Portland.bin`, `Staunton.bin`, `Shoreside.bin`) plus a human-readable spreadsheet (`LibertyLife_2DPedDB.csv`).
 
-### 3. Axis-Aligned Bounding Box (AABB) Spatial Corridors
-- Hierarchical 3D spatial volumes covering Portland, Staunton Island, and Shoreside Vale.
-- District transition gates with SIMD/fast pointer arithmetic (no CLEO/.scm script bloat).
-- Dynamic pedestrian archetype selection (Dockworkers, Corporate Suits, Mafia, Triads, Diablos, Nightclubbers, Diners).
+### 3. Verified GTA III Engine Hooks (`v1.0` & `v1.1`)
+* **`CGame::Process`:** Main-thread frame hook driving 10 Hz sidewalk snapping (`CPathFind::FindNodeClosestToCoors`), real `±30°` obstacle-avoidance whisker raycasts (`CWorld::ProcessLineOfSight`), and deferred objective assignment.
+* **`CPopulation::AddPed`:** Swaps ambient pedestrian models (`pedType == 4 || 5`) to district- and time-appropriate archetypes after verifying `CStreaming::ms_aInfoForModel` load state.
+* **Driver-Safe `CPed::SetObjective`:** Defers `OBJECTIVE_GOTO_AREA_ON_FOOT` to the next frame and skips any ped with `CPed::m_bInVehicle` (`+0x314`) set, so car drivers stay in their vehicles.
+* **`CPopulation::RemovePed`:** Captures despawning 3D peds back into the 2D `GhostPedestrianPool`.
 
-### 4. OverDrive Clamping Engine & "Hold Off Cowboy" Modal
-- Floor enforcement: Traps `cPedTurnLNPCLott < 100,000 ms` (e.g. 1ms user setting).
-- **Immediate on-disk overwrite:** Overwrites `LibertyLife.ini` on disk *before* displaying any UI.
-- Displays Win32 Aero modal dialog with `MB_OKCANCEL | MB_ICONWARNING`:
-  - `[ OK ]`: Boots with clamped safe values (100,000ms / 300,000ms).
-  - `[ Cancel ]`: Immediately halts via `ExitProcess(0)`. Disk remains safe.
+### 4. Curb-Safe Road Block Zone (Anti-"Jump Into Road" Fix)
+* **`CPed::SetEvasiveDive` Hook:** Stops GTA III's classic bug where honking or passing cars cause sidewalk peds to panic-dive straight into oncoming traffic—cancelling roadward dives and steering peds inward toward the sidewalk.
+* **Main-Thread Curb Slide Clamp:** Clamps roadward velocity on ambient peds near the curb so they slide cleanly along sidewalks.
+* **Crosswalk Gate Whitelist:** Exempts major intersections/crosswalks so peds still cross streets at proper crossings.
 
-### 5. Pre-Execution Game Backup Gatekeeper
-- Validates `GTA3_OverDrive_Backup/backup.manifest` against SHA-256 cryptographic hashes before enabling uncapped or experimental modes.
-- Blocks execution cleanly with a system alert if tampered or missing.
-
-### 6. Vectored Exception Handling (VEH) Forensic Logger (`OverDrive.log`)
-- Intercepts fatal crashes (e.g., `0xC0000005` Access Violation).
-- Captures 32-bit registers (`EAX, EBX, ECX, EDX, ESI, EDI, EBP, ESP, EIP`), faulting module, and base offset.
-- Writes structured forensic traces with root-cause analysis to `OverDrive.log`.
-
-### 7. Large Address Aware (LAA) 4GB Patcher
-- `ApplyLAA.exe` directly patches `IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020)` into the PE header of `gta3.exe`.
-- Unlocks 4 GB virtual address space on 64-bit Windows OS.
+### 5. Full 3-Island Map Coverage (22 Districts)
+* **Portland:** Trenton, Portland Harbor, Saint Mark's, Hepburn Heights, Chinatown, Red Light District, Callahan Point, Atlantic Quays, Portland View.
+* **Staunton Island:** Belleville Park, Torrington, Bedford Point, Newport, Fort Staunton, Liberty Campus, Rockford, Aspatria.
+* **Shoreside Vale:** Cedar Grove, Pike Creek, Wichita Gardens, Francis International Airport (plus dedicated Shoreside waypoints).
 
 ---
 
-## 🛠️ Build & Test Results
+<p align="center">
+  <img src="assets/OverdriveIndent.png" alt="OverDrive Runtime Subsystem" width="560" />
+</p>
+
+## OverDrive Runtime Governance
+
+* **Safety Clamping Engine:** Traps unsafe intervals (`cPedTurnLNPCLott < 100,000 ms`), rewrites `LibertyLife.ini` on disk immediately, and shows the Win32 Aero safety prompt.
+* **VEH Crash Diagnostics (`OverDrive.log`):** Captures `0xC0000005` faults, x86 registers, heap usage, and faulting module/address telemetry.
+* **4GB Large Address Aware (`ApplyLAA.exe`):** Patches `IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020)` into `gta3.exe`.
+* **Backup Gatekeeper (`BackupTool.exe`):** SHA-256 `backup.manifest` verification.
+
+---
+
+## Installation (`gta3.exe` v1.0 & v1.1)
+
+1. Install **Ultimate ASI Loader (Win32)** (`d3d8.dll`) in your GTA III root folder.
+2. Copy the `.asi` build into your GTA III root folder and rename it to `LibertyLife.asi`:
+   * **For normal gameplay:** Use the latest build from [`releases/release/`](releases/release/) (clean production build, no telemetry overhead).
+   * **For testing/debugging:** Use the latest `-alpha` build from [`releases/dev/`](releases/dev/) (includes `LibertyLife_Status.log`, `LibertyLife_Debug.log`, and `LibertyLife_Telemetry_Graph.html`).
+3. Ensure `LibertyLife.ini` is present in your GTA III root folder (included in `releases/`).
+4. Optional: Run `ApplyLAA.exe` on `gta3.exe` to enable 4 GB virtual address space.
+
+---
+
+## Build & Automated Tests
 
 ```bash
-# Compilation target: MSVC x86 (Win32), C++17
+# Configure & build (MSVC x86 / Win32, C++17)
 cmake -B build -G "Visual Studio 18 2026" -A Win32
 cmake --build build --config Release
+
+# Run full verification suite
+.\build\bin\Release\TestHarness.exe
 ```
 
-### Automated Verification Test Suite (`TestHarness.exe`)
-```
+```text
 ====================================================================
-  TEST SUMMARY: 45 / 45 tests passed (100%)
+  TEST SUMMARY: 110 / 110 tests passed (100%)
 ====================================================================
 ```
-All 8 test suites passed:
-- `Test_GhostPedestrian16_SizeAndPacking`: 16-byte memory footprint & fixed-point precision.
-- `Test_GhostPedestrianPool_CapacityAndMovement`: 512 citizens in 8 KB, virtual movement, reconstitution.
-- `Test_TemporalScheduler_Modulo7`: Calendar, day-night ratio, weekday/weekend multipliers, 5-minute lottery.
-- `Test_AABB_SpatialCorridors`: 3D spatial partitioning and archetype lottery.
-- `Test_OverDrive_ClampingAndImmediateDiskRewrite`: 1ms safety trip, memory clamp, and instant disk rewrite.
-- `Test_OverDrive_BackupGatekeeper`: SHA-256 manifest check and tamper rejection.
-- `Test_OverDrive_VEH_ForensicLog`: Register capture, telemetry logging, and forensic root cause.
-- `Test_PE_LAA_BitFlag`: PE header bitwise OR with `0x0020`.
 
----
-
-## 📂 Project Structure
-
-```
-LibertyLife/
-├── CMakeLists.txt                # Win32 x86 build configuration
-├── README.md                     # Technical documentation
-├── include/
-│   ├── AABBCorridor.h            # 3D AABB district partitioning & waypoints
-│   ├── Config.h                  # INI parsing & serialization
-│   ├── GhostPedestrian.h         # 16-byte packed struct & virtual pool
-│   ├── LibertyLife.h             # Master subsystem coordinator
-│   ├── OverDrive_Backup.h        # SHA-256 backup verification gatekeeper
-│   ├── OverDrive_Clamping.h      # Safety floor & "Hold Off Cowboy" modal
-│   ├── OverDrive_VEH.h           # Vectored exception handler & logger
-│   └── Scheduler.h               # Modulo-7 temporal scheduler & clock
-├── src/
-│   ├── AABBCorridor.cpp          # Spatial indexing & archetype selection
-│   ├── Config.cpp                # INI reader/writer
-│   ├── DllMain.cpp               # Win32 ASI entry point & lifecycle hooks
-│   ├── GhostPedestrian.cpp       # 16-byte packing, pool & virtual transit
-│   ├── OverDrive_Backup.cpp      # Windows CryptoAPI SHA-256 engine
-│   ├── OverDrive_Clamping.cpp    # Clamping & Win32 Aero modal implementation
-│   ├── OverDrive_VEH.cpp         # Register dump, PEB walking & OverDrive.log
-│   ├── RenderWareHook.cpp        # 5-minute lottery loop & engine tick
-│   └── Scheduler.cpp             # 7-day cyclical calendar & commuter shifts
-├── tools/
-│   ├── ApplyLAA.cpp              # 4GB PE header patcher utility
-│   └── BackupTool.cpp            # Automated backup creation & manifest tool
-├── tests/
-│   └── TestHarness.cpp           # 45-assertion automated test suite
-├── installer/
-│   └── LibertyLife_Installer.iss # Inno Setup native executable pipeline script
-└── dist/
-    ├── LibertyLife.ini           # Default runtime configuration
-    ├── LICENSE.txt               # Source-Available with Deferred GPLv3 grant
-    ├── source_LibertyLife.txt    # Consolidated single-file source distribution (D-Day release)
-    └── bin/
-        ├── ApplyLAA.exe          # Compiled 4GB patcher
-        ├── BackupTool.exe        # Compiled backup tool
-        ├── LibertyLife.asi       # Native compiled x86 ASI plugin
-        ├── OverDrive.log         # Sample verified forensic crash log
-        └── TestHarness.exe       # Verified test suite binary
-```
+For the full technical specification, memory layouts, and verified v1.0/v1.1 addresses, see [docs/DESIGN_MODEL.md](docs/DESIGN_MODEL.md).
