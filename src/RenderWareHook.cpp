@@ -202,7 +202,7 @@ namespace {
     using ProcessLosFn = bool(__cdecl*)(const Vec3& origin, const Vec3& target, void* outColPoint, void*& outEntity,
                                         bool buildings, bool vehicles, bool peds, bool objects, bool dummies,
                                         bool doSeeThrough, bool doCamIgnore);
-    using SetHelpMsgFn = void(__cdecl*)(wchar_t* message, bool quick);
+    using SetHelpMsgFn = void(__cdecl*)(wchar_t* message, bool quick, bool permanent);
 
     using GameProcessFn = void(__cdecl*)();
     GameProcessFn g_origGameProcess = nullptr;
@@ -521,11 +521,13 @@ namespace {
         }
 
         g_mainStage = "HOOK_INSTALL";
-        // Install remaining gameplay detours safely on GTA III's main thread
-        if (!g_removePedHooked) InstallRemovePedHook();
-        if (!g_addPedHooked) InstallAddPedHook();
-        if (!g_evasiveDiveHooked) InstallSetEvasiveDiveHook();
-        if (!g_vehicleGuardHooked) InstallVehicleGuardHook();
+        // Install remaining gameplay detours safely on GTA III's main thread after load tick settles
+        if (g_mainThreadTicks >= 2) {
+            if (!g_removePedHooked) InstallRemovePedHook();
+            if (!g_addPedHooked) InstallAddPedHook();
+            if (!g_evasiveDiveHooked) InstallSetEvasiveDiveHook();
+            if (!g_vehicleGuardHooked) InstallVehicleGuardHook();
+        }
 
         g_mainStage = "PENDING_OBJ";
 
@@ -568,11 +570,16 @@ namespace {
                 EnforceCurbSafePedPool(camX, camY);
                 g_mainStage = "CURB_POOL_EXIT";
 
-                // Render F9 Telemetry HUD in-game without touching g_coreMutex
-                static bool s_prevHudVisible = false;
+                // Render F9 Telemetry HUD in-game only after user presses F9 (never auto-flash on load)
+                static bool s_prevHudVisible = TelemetryHUD::Instance().IsVisible();
+                static bool s_userEnabledHud = false;
                 static DWORD s_lastHudPushMs = 0;
                 bool hudVisible = TelemetryHUD::Instance().IsVisible();
-                if (hudVisible && (!s_prevHudVisible || (now - s_lastHudPushMs) >= 3000)) {
+                if (hudVisible != s_prevHudVisible) {
+                    s_userEnabledHud = hudVisible;
+                    s_prevHudVisible = hudVisible;
+                }
+                if (g_mainThreadTicks >= 5 && s_userEnabledHud && hudVisible && (now - s_lastHudPushMs) >= 3000) {
                     s_lastHudPushMs = now;
                     std::string hudAscii;
                     {
@@ -580,28 +587,38 @@ namespace {
                         hudAscii = g_cachedHudText;
                     }
                     if (!hudAscii.empty()) {
-                        // Replace ASCII '\n' with GTA III's '~n~' newline token and clamp to 240 chars
+                        // Strip ~x~ color tokens to avoid CFont 0x005019C6 token parser hangs
                         std::wstring hudWide;
-                        hudWide.reserve(hudAscii.size() + 16);
-                        for (char ch : hudAscii) {
+                        hudWide.reserve(128);
+                        for (size_t k = 0; k < hudAscii.size() && hudWide.size() < 110; ++k) {
+                            char ch = hudAscii[k];
+                            if (ch == '~') {
+                                size_t closePos = hudAscii.find('~', k + 1);
+                                if (closePos != std::string::npos && (closePos - k) <= 3) {
+                                    k = closePos;
+                                    continue;
+                                }
+                                continue;
+                            }
                             if (ch == '\n') {
-                                hudWide += L"~n~";
+                                hudWide += L" | ";
                             } else {
                                 hudWide.push_back(static_cast<wchar_t>(static_cast<unsigned char>(ch)));
                             }
-                            if (hudWide.size() >= 240) break;
                         }
-                        auto setHelp = reinterpret_cast<SetHelpMsgFn>(
-                            g_isVersion11 ? GTA3Engine::ADDR_SET_HELP_MSG_V11 : GTA3Engine::ADDR_SET_HELP_MSG_V10);
-                        setHelp(const_cast<wchar_t*>(hudWide.c_str()), true);
+                        if (!hudWide.empty()) {
+                            auto setHelp = reinterpret_cast<SetHelpMsgFn>(
+                                g_isVersion11 ? GTA3Engine::ADDR_SET_HELP_MSG_V11 : GTA3Engine::ADDR_SET_HELP_MSG_V10);
+                            setHelp(const_cast<wchar_t*>(hudWide.c_str()), true, false);
+                        }
                     }
-                } else if (!hudVisible && s_prevHudVisible) {
+                } else if (!hudVisible && s_userEnabledHud) {
+                    s_userEnabledHud = false;
                     wchar_t emptyMsg[2] = L"";
                     auto setHelp = reinterpret_cast<SetHelpMsgFn>(
                         g_isVersion11 ? GTA3Engine::ADDR_SET_HELP_MSG_V11 : GTA3Engine::ADDR_SET_HELP_MSG_V10);
-                    setHelp(emptyMsg, true);
+                    setHelp(emptyMsg, true, false);
                 }
-                s_prevHudVisible = hudVisible;
             }
         }
         g_mainStage = "FRAME_DONE";

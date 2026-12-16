@@ -9,7 +9,7 @@
 PVOID OverDriveVEH::s_pVehHandle = nullptr;
 OverDriveTelemetry OverDriveVEH::s_telemetry{};
 static char s_vehLogPath[MAX_PATH] = "OverDrive.log";
-static thread_local int t_memoryProbeDepth = 0;
+static DWORD s_probeTlsIndex = TLS_OUT_OF_INDEXES;
 
 void OverDriveVEH::SetLogPath(const std::string& logPath) {
     if (!logPath.empty()) {
@@ -17,11 +17,31 @@ void OverDriveVEH::SetLogPath(const std::string& logPath) {
     }
 }
 
-OverDriveVEH::ScopedMemoryProbe::ScopedMemoryProbe() { ++t_memoryProbeDepth; }
-OverDriveVEH::ScopedMemoryProbe::~ScopedMemoryProbe() { --t_memoryProbeDepth; }
-bool OverDriveVEH::IsMemoryProbeActive() { return t_memoryProbeDepth > 0; }
+OverDriveVEH::ScopedMemoryProbe::ScopedMemoryProbe() {
+    if (s_probeTlsIndex != TLS_OUT_OF_INDEXES) {
+        uintptr_t depth = reinterpret_cast<uintptr_t>(TlsGetValue(s_probeTlsIndex));
+        TlsSetValue(s_probeTlsIndex, reinterpret_cast<LPVOID>(depth + 1));
+    }
+}
+
+OverDriveVEH::ScopedMemoryProbe::~ScopedMemoryProbe() {
+    if (s_probeTlsIndex != TLS_OUT_OF_INDEXES) {
+        uintptr_t depth = reinterpret_cast<uintptr_t>(TlsGetValue(s_probeTlsIndex));
+        if (depth > 0) {
+            TlsSetValue(s_probeTlsIndex, reinterpret_cast<LPVOID>(depth - 1));
+        }
+    }
+}
+
+bool OverDriveVEH::IsMemoryProbeActive() {
+    if (s_probeTlsIndex == TLS_OUT_OF_INDEXES) return false;
+    return reinterpret_cast<uintptr_t>(TlsGetValue(s_probeTlsIndex)) > 0;
+}
 
 void OverDriveVEH::InstallHandler() {
+    if (s_probeTlsIndex == TLS_OUT_OF_INDEXES) {
+        s_probeTlsIndex = TlsAlloc();
+    }
     if (!s_pVehHandle) {
         // Priority 1: Handled first
         s_pVehHandle = AddVectoredExceptionHandler(1, VectoredExceptionHandler);
@@ -32,6 +52,10 @@ void OverDriveVEH::UninstallHandler() {
     if (s_pVehHandle) {
         RemoveVectoredExceptionHandler(s_pVehHandle);
         s_pVehHandle = nullptr;
+    }
+    if (s_probeTlsIndex != TLS_OUT_OF_INDEXES) {
+        TlsFree(s_probeTlsIndex);
+        s_probeTlsIndex = TLS_OUT_OF_INDEXES;
     }
 }
 
@@ -117,6 +141,8 @@ void OverDriveVEH::WriteForensicCrashLog(PEXCEPTION_POINTERS pExceptionInfo, con
         codeDesc = "EXCEPTION_INT_DIVIDE_BY_ZERO";
     } else if (code == EXCEPTION_STACK_OVERFLOW) {
         codeDesc = "EXCEPTION_STACK_OVERFLOW";
+    } else if (code == 0xDEAD0001) {
+        codeDesc = "WATCHDOG_HANG_TIMEOUT";
     }
 
     char reasonBuf[256] = {};
@@ -250,7 +276,10 @@ static HWND FindCurrentProcessMainWindow() {
 }
 
 void OverDriveVEH::PollHangWatchdog(uint32_t hangTimeoutMs, bool gameplayActive) {
-    if (hangTimeoutMs == 0 || !gameplayActive) return;
+    if (hangTimeoutMs == 0) return;
+
+    // Give loading screen a 45s grace window so slow loads don't prematurely trip
+    const uint32_t effectiveTimeout = gameplayActive ? hangTimeoutMs : (hangTimeoutMs > 45000u ? hangTimeoutMs : 45000u);
 
     static ULONGLONG s_hangStartMs = 0;
     HWND hwnd = FindCurrentProcessMainWindow();
@@ -273,12 +302,32 @@ void OverDriveVEH::PollHangWatchdog(uint32_t hangTimeoutMs, bool gameplayActive)
     }
 
     ULONGLONG elapsed = now - s_hangStartMs;
-    if (ShouldTriggerHangWatchdog(elapsed, hangTimeoutMs)) {
+    if (ShouldTriggerHangWatchdog(elapsed, effectiveTimeout)) {
+        EXCEPTION_RECORD hangRec{};
+        CONTEXT hangCtx{};
+        hangRec.ExceptionCode = 0xDEAD0001;
+        hangCtx.ContextFlags = CONTEXT_FULL;
+
+        DWORD mainTid = GetWindowThreadProcessId(hwnd, nullptr);
+        HANDLE hMainThread = (mainTid != 0)
+            ? OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, mainTid)
+            : nullptr;
+        if (hMainThread) {
+            if (SuspendThread(hMainThread) != static_cast<DWORD>(-1)) {
+                if (GetThreadContext(hMainThread, &hangCtx)) {
+                    hangRec.ExceptionAddress = reinterpret_cast<PVOID>(static_cast<uintptr_t>(hangCtx.Eip));
+                }
+                ResumeThread(hMainThread);
+            }
+            CloseHandle(hMainThread);
+        }
+
+        EXCEPTION_POINTERS hangEp{ &hangRec, &hangCtx };
         char reason[256] = {};
         std::snprintf(reason, sizeof(reason),
-                      "HANG_TIMEOUT_WATCHDOG: GTA III main window stopped responding for %llu ms (limit %u ms). Terminating frozen process.",
-                      elapsed, hangTimeoutMs);
-        WriteForensicCrashLog(nullptr, reason);
+                      "HANG_TIMEOUT_WATCHDOG: GTA III main window stopped responding for %llu ms (limit %u ms, gameplay=%s). Terminating frozen process.",
+                      elapsed, effectiveTimeout, gameplayActive ? "true" : "false");
+        WriteForensicCrashLog(&hangEp, reason);
 
         wchar_t msg[384] = {};
         std::swprintf(msg, 384,
