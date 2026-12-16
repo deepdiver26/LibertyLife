@@ -210,6 +210,7 @@ namespace {
     uint64_t g_mainThreadTicks = 0;
     uint64_t g_realLosRaycasts = 0;
     uint64_t g_sidewalkSnaps = 0;
+    const char* g_mainStage = "IDLE";
 
     struct PendingObjectivePed {
         void* pPed;
@@ -446,6 +447,7 @@ namespace {
 
             // Fire real +-30 deg LOS whiskers from actual walking 3D pedestrians along their heading
             if (whiskerProbesThisTick < 4) {
+                g_mainStage = "CURB_WHISKER";
                 float invSpd = 1.0f / std::sqrt(speedSq);
                 FireMainThreadWhiskers(Vec3{ px, py, pz }, vx * invSpd, vy * invSpd);
                 whiskerProbesThisTick++;
@@ -465,9 +467,12 @@ namespace {
                     haveNodes = true;
                 }
             }
-            if (!haveNodes && TryGetNearestRoadAndSidewalkXY(px, py, pz, 20.0f, roadX, roadY, swX, swY)) {
-                entry = { ped, px, py, roadX, roadY, swX, swY, true };
-                haveNodes = true;
+            if (!haveNodes) {
+                g_mainStage = "CURB_NODES";
+                if (TryGetNearestRoadAndSidewalkXY(px, py, pz, 20.0f, roadX, roadY, swX, swY)) {
+                    entry = { ped, px, py, roadX, roadY, swX, swY, true };
+                    haveNodes = true;
+                }
             }
 
             if (haveNodes) {
@@ -510,15 +515,19 @@ namespace {
     void InstallVehicleGuardHook();
 
     void __cdecl Hooked_GameProcess() {
+        g_mainStage = "ORIG_GAME_PROCESS";
         if (g_origGameProcess) {
             g_origGameProcess();
         }
 
+        g_mainStage = "HOOK_INSTALL";
         // Install remaining gameplay detours safely on GTA III's main thread
         if (!g_removePedHooked) InstallRemovePedHook();
         if (!g_addPedHooked) InstallAddPedHook();
         if (!g_evasiveDiveHooked) InstallSetEvasiveDiveHook();
         if (!g_vehicleGuardHooked) InstallVehicleGuardHook();
+
+        g_mainStage = "PENDING_OBJ";
 
         // Apply deferred on-foot objectives ONLY to peds not inside a vehicle (prevents drivers exiting cars)
         if (!g_pendingObjectives.empty()) {
@@ -555,7 +564,9 @@ namespace {
                 if (nodeIdx >= 0) {
                     g_sidewalkSnaps++;
                 }
+                g_mainStage = "CURB_POOL_ENTER";
                 EnforceCurbSafePedPool(camX, camY);
+                g_mainStage = "CURB_POOL_EXIT";
 
                 // Render F9 Telemetry HUD in-game without touching g_coreMutex
                 static bool s_prevHudVisible = false;
@@ -593,6 +604,7 @@ namespace {
                 s_prevHudVisible = hudVisible;
             }
         }
+        g_mainStage = "FRAME_DONE";
     }
 
     void InstallGameProcessHook() {
@@ -877,6 +889,10 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
     return true;
 }
 
+bool LibertyLifeCore::IsGameplayActive() const {
+    return g_mainThreadTicks >= 5;
+}
+
 void LibertyLifeCore::Shutdown() {
     std::lock_guard<std::recursive_mutex> lock(g_coreMutex);
     if (!m_initialized) return;
@@ -1046,6 +1062,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << " | RemovePed=" << (g_removePedHooked ? "HOOKED" : "PENDING")
                            << " | GameProcess=" << (g_gameProcessHooked ? "HOOKED" : "PENDING")
                            << " (MainTicks=" << g_mainThreadTicks
+                           << ", Stage=" << g_mainStage
                            << ", RealLOS=" << g_realLosRaycasts
                            << ", SidewalkSnaps=" << g_sidewalkSnaps << ")"
                            << " | EvasiveDive=" << (g_evasiveDiveHooked ? "HOOKED" : "PENDING")

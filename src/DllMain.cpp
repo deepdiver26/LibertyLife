@@ -115,7 +115,7 @@ static void GameLoopThread() {
 
         LibertyLifeCore::Instance().OnEngineTick(deltaSeconds);
         if ((++hangCheckCounter % 10) == 0) {
-            OverDriveVEH::PollHangWatchdog(config.hangTimeoutMs);
+            OverDriveVEH::PollHangWatchdog(config.hangTimeoutMs, LibertyLifeCore::Instance().IsGameplayActive());
         }
         Sleep(TICK_INTERVAL_MS);
     }

@@ -249,8 +249,8 @@ static HWND FindCurrentProcessMainWindow() {
     return ctx.hwnd;
 }
 
-void OverDriveVEH::PollHangWatchdog(uint32_t hangTimeoutMs) {
-    if (hangTimeoutMs == 0) return;
+void OverDriveVEH::PollHangWatchdog(uint32_t hangTimeoutMs, bool gameplayActive) {
+    if (hangTimeoutMs == 0 || !gameplayActive) return;
 
     static ULONGLONG s_hangStartMs = 0;
     HWND hwnd = FindCurrentProcessMainWindow();

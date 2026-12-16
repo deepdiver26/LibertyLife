@@ -38,7 +38,7 @@ public:
 
     // Hang / Freeze Watchdog: detects unresponsive game window and terminates cleanly after hangTimeoutMs
     static bool ShouldTriggerHangWatchdog(ULONGLONG unresponsiveMs, uint32_t hangTimeoutMs);
-    static void PollHangWatchdog(uint32_t hangTimeoutMs);
+    static void PollHangWatchdog(uint32_t hangTimeoutMs, bool gameplayActive = true);
 
 private:
     static PVOID s_pVehHandle;

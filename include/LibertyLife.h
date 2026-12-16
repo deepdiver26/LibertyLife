@@ -90,6 +90,7 @@ public:
     const LibertyLifeConfig& GetConfig() const { return m_config; }
 
     bool IsInitialized() const { return m_initialized; }
+    bool IsGameplayActive() const;
 
 private:
     LibertyLifeCore();
