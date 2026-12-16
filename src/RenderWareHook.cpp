@@ -13,6 +13,7 @@
 #include <iomanip>
 #include <ctime>
 #include <cstring>
+#include <cmath>
 
 namespace {
     std::recursive_mutex g_coreMutex;
@@ -426,6 +427,11 @@ namespace {
                 !SafeReadMemory(ped + CPED_OFFSET_POS + 8, pz)) {
                 continue;
             }
+            if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz) ||
+                px < -3000.0f || px > 3000.0f || py < -3000.0f || py > 3000.0f ||
+                pz < -50.0f || pz > 500.0f) {
+                continue;
+            }
             float dxCam = px - camX, dyCam = py - camY;
             if ((dxCam * dxCam + dyCam * dyCam) > 3600.0f) continue; // Only within 60m
 
@@ -434,8 +440,9 @@ namespace {
                 !SafeReadMemory(ped + CPED_OFFSET_MOVESPEED + 4, vy)) {
                 continue;
             }
+            if (!std::isfinite(vx) || !std::isfinite(vy)) continue;
             float speedSq = vx * vx + vy * vy;
-            if (speedSq < 0.00001f) continue;
+            if (speedSq < 0.0001f || speedSq > 4.0f) continue; // Skip stationary or uninitialized/extreme velocities
 
             // Fire real +-30 deg LOS whiskers from actual walking 3D pedestrians along their heading
             if (whiskerProbesThisTick < 4) {
@@ -477,6 +484,10 @@ namespace {
 
     // Fires real CWorld::ProcessLineOfSight +-30 degree whisker rays on the main thread
     void FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY) {
+        if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z) ||
+            !std::isfinite(dirX) || !std::isfinite(dirY)) {
+            return;
+        }
         auto losFn = reinterpret_cast<ProcessLosFn>(g_isVersion11 ? GTA3Engine::ADDR_PROCESS_LOS_V11 : GTA3Engine::ADDR_PROCESS_LOS_V10);
         constexpr float RANGE = 3.0f;
         constexpr float COS30 = 0.8660254f;
