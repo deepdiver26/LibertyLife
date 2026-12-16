@@ -15,10 +15,14 @@ std::wstring ConfigManager::GetDefaultConfigPath() {
     return path + L"LibertyLife.ini";
 }
 
+static bool ParseIniBool(const std::string& v) {
+    return (v == "1" || v == "true" || v == "True" || v == "TRUE" || v == "yes" || v == "YES");
+}
+
 bool ConfigManager::LoadConfig(const std::wstring& filePath, LibertyLifeConfig& outConfig) {
     std::ifstream file(filePath);
     if (!file.is_open()) {
-        return SaveConfig(filePath, outConfig);
+        return false;
     }
 
     std::string line;
@@ -53,9 +57,9 @@ bool ConfigManager::LoadConfig(const std::wstring& filePath, LibertyLifeConfig& 
                 outConfig.ghostPoolCapacity = static_cast<uint32_t>(std::stoul(val));
             } catch (...) {}
         } else if (key == "OverDrive_SafeMode") {
-            outConfig.overDriveSafeMode = (val == "1" || val == "true" || val == "True");
+            outConfig.overDriveSafeMode = ParseIniBool(val);
         } else if (key == "OverDrive_UncappedActive") {
-            outConfig.uncappedActive = (val == "1" || val == "true" || val == "True");
+            outConfig.uncappedActive = ParseIniBool(val);
         } else if (key == "OverDrive_SessionKey") {
             outConfig.sessionKey = val;
         } else if (key == "BackupDirectory") {
@@ -67,7 +71,7 @@ bool ConfigManager::LoadConfig(const std::wstring& filePath, LibertyLifeConfig& 
                 outConfig.pedDensityMultiplier = std::stof(val);
             } catch (...) {}
         } else if (key == "DynamicStreetDensity") {
-            outConfig.dynamicStreetDensity = (val == "1" || val == "true" || val == "True");
+            outConfig.dynamicStreetDensity = ParseIniBool(val);
         } else if (key == "PopularStreetTargetLoad") {
             try {
                 outConfig.popularStreetTargetLoad = static_cast<uint32_t>(std::stoul(val));
@@ -89,7 +93,7 @@ bool ConfigManager::LoadConfig(const std::wstring& filePath, LibertyLifeConfig& 
                 outConfig.island2DBudget = static_cast<uint32_t>(std::stoul(val));
             } catch (...) {}
         } else if (key == "VerboseDebugLog") {
-            outConfig.verboseDebugLog = (val == "1" || val == "true" || val == "True");
+            outConfig.verboseDebugLog = ParseIniBool(val);
         }
     }
 

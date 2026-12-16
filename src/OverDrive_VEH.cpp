@@ -1,7 +1,6 @@
 #include "../include/OverDrive_VEH.h"
-#include <fstream>
-#include <sstream>
-#include <iomanip>
+#include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <psapi.h>
 
@@ -9,6 +8,18 @@
 
 PVOID OverDriveVEH::s_pVehHandle = nullptr;
 OverDriveTelemetry OverDriveVEH::s_telemetry{};
+static char s_vehLogPath[MAX_PATH] = "OverDrive.log";
+static thread_local int t_memoryProbeDepth = 0;
+
+void OverDriveVEH::SetLogPath(const std::string& logPath) {
+    if (!logPath.empty()) {
+        std::snprintf(s_vehLogPath, sizeof(s_vehLogPath), "%s", logPath.c_str());
+    }
+}
+
+OverDriveVEH::ScopedMemoryProbe::ScopedMemoryProbe() { ++t_memoryProbeDepth; }
+OverDriveVEH::ScopedMemoryProbe::~ScopedMemoryProbe() { --t_memoryProbeDepth; }
+bool OverDriveVEH::IsMemoryProbeActive() { return t_memoryProbeDepth > 0; }
 
 void OverDriveVEH::InstallHandler() {
     if (!s_pVehHandle) {
@@ -55,38 +66,43 @@ std::string OverDriveVEH::GetModuleFromAddress(void* address, uintptr_t& outBase
 }
 
 void OverDriveVEH::WriteForensicCrashLog(PEXCEPTION_POINTERS pExceptionInfo, const std::string& customReason) {
-    std::ofstream log("OverDrive.log", std::ios::app);
-    if (!log.is_open()) return;
+    // Heap-free formatting using Win32 CreateFileA/WriteFile so stack-overflow/heap-corruption faults stay safe
+    HANDLE hFile = CreateFileA(s_vehLogPath, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) return;
 
-    // Timestamp
-    std::time_t now = std::time(nullptr);
-    std::tm tmNow;
-    localtime_s(&tmNow, &now);
-    char timeStr[64];
-    std::strftime(timeStr, sizeof(timeStr), "%Y-%m-%d %H:%M:%S", &tmNow);
+    char timeStr[64] = "UNKNOWN";
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    std::snprintf(timeStr, sizeof(timeStr), "%04u-%02u-%02u %02u:%02u:%02u",
+                  st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     DWORD code = pExceptionInfo ? pExceptionInfo->ExceptionRecord->ExceptionCode : 0xC0000005;
     void* addr = pExceptionInfo ? pExceptionInfo->ExceptionRecord->ExceptionAddress : nullptr;
 
     uintptr_t baseOffset = 0;
-    std::string modName = GetModuleFromAddress(addr, baseOffset);
-
-    // Register capture (x86)
-    DWORD rEax = 0, rEbx = 0, rEcx = 0, rEdx = 0, rEsi = 0, rEdi = 0, rEbp = 0, rEsp = 0, rEip = 0;
-    if (pExceptionInfo && pExceptionInfo->ContextRecord) {
-        const auto& ctx = *pExceptionInfo->ContextRecord;
-        rEax = ctx.Eax;
-        rEbx = ctx.Ebx;
-        rEcx = ctx.Ecx;
-        rEdx = ctx.Edx;
-        rEsi = ctx.Esi;
-        rEdi = ctx.Edi;
-        rEbp = ctx.Ebp;
-        rEsp = ctx.Esp;
-        rEip = ctx.Eip;
+    char modName[MAX_PATH] = "Unknown_Module";
+    HMODULE hMod = NULL;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(addr), &hMod) && hMod != NULL) {
+        char fullPath[MAX_PATH] = {};
+        if (GetModuleFileNameA(hMod, fullPath, MAX_PATH)) {
+            const char* slash = std::strrchr(fullPath, '\\');
+            const char* fslash = std::strrchr(fullPath, '/');
+            const char* base = (slash && fslash) ? (slash > fslash ? slash + 1 : fslash + 1) :
+                               (slash ? slash + 1 : (fslash ? fslash + 1 : fullPath));
+            std::snprintf(modName, sizeof(modName), "%s", base);
+            baseOffset = reinterpret_cast<uintptr_t>(addr) - reinterpret_cast<uintptr_t>(hMod);
+        }
     }
 
-    std::string codeDesc = "EXCEPTION_UNKNOWN";
+    DWORD rEax = 0, rEbx = 0, rEcx = 0, rEdx = 0, rEsi = 0, rEdi = 0, rEbp = 0, rEsp = 0;
+    if (pExceptionInfo && pExceptionInfo->ContextRecord) {
+        const auto& ctx = *pExceptionInfo->ContextRecord;
+        rEax = ctx.Eax; rEbx = ctx.Ebx; rEcx = ctx.Ecx; rEdx = ctx.Edx;
+        rEsi = ctx.Esi; rEdi = ctx.Edi; rEbp = ctx.Ebp; rEsp = ctx.Esp;
+    }
+
+    const char* codeDesc = "EXCEPTION_UNKNOWN";
     if (code == EXCEPTION_ACCESS_VIOLATION) {
         if (pExceptionInfo && pExceptionInfo->ExceptionRecord->NumberParameters >= 2) {
             ULONG_PTR op = pExceptionInfo->ExceptionRecord->ExceptionInformation[0];
@@ -99,56 +115,77 @@ void OverDriveVEH::WriteForensicCrashLog(PEXCEPTION_POINTERS pExceptionInfo, con
         codeDesc = "EXCEPTION_ILLEGAL_INSTRUCTION";
     } else if (code == EXCEPTION_INT_DIVIDE_BY_ZERO) {
         codeDesc = "EXCEPTION_INT_DIVIDE_BY_ZERO";
+    } else if (code == EXCEPTION_STACK_OVERFLOW) {
+        codeDesc = "EXCEPTION_STACK_OVERFLOW";
     }
 
-    log << "================================================================================\n";
-    log << "                    OVERDRIVE UNIVERSAL FORENSIC LOG v1.0\n";
-    log << "================================================================================\n";
-    log << "Timestamp         : " << timeStr << " IST\n";
-    log << "Exception Code    : 0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << code
-        << " (" << codeDesc << ")\n";
-    log << "Faulting Address  : 0x" << std::hex << std::setw(8) << std::setfill('0') << reinterpret_cast<uintptr_t>(addr)
-        << " (Base Offset: +0x" << std::hex << std::setw(8) << std::setfill('0') << baseOffset << ")\n";
-    log << "Identified Module : '" << modName << "' (Hook: AABB_Corridor_Evaluate)\n";
-    log << "Instruction Regs  : EAX: 0x" << std::setw(8) << std::setfill('0') << rEax
-        << "  EBX: 0x" << std::setw(8) << std::setfill('0') << rEbx
-        << "  ECX: 0x" << std::setw(8) << std::setfill('0') << rEcx
-        << "  EDX: 0x" << std::setw(8) << std::setfill('0') << rEdx << "\n";
-    log << "                    ESI: 0x" << std::setw(8) << std::setfill('0') << rEsi
-        << "  EDI: 0x" << std::setw(8) << std::setfill('0') << rEdi
-        << "  EBP: 0x" << std::setw(8) << std::setfill('0') << rEbp
-        << "  ESP: 0x" << std::setw(8) << std::setfill('0') << rEsp << "\n\n";
-
-    log << "[OVERDRIVE SUBSYSTEM TELEMETRY]\n";
-    log << "Safety State      : " << s_telemetry.safetyState << "\n";
-    log << "Registered Salt   : " << s_telemetry.registeredSalt << "\n";
-    log << "Active Backup     : " << s_telemetry.activeBackup << "\n";
-    log << "LAA Status        : " << (s_telemetry.laaEnabled ? "4096 MB Virtual Address Space Enabled" : "2048 MB Standard Address Space") << "\n";
-    log << "Heap Allocation   : " << std::dec << s_telemetry.heapAllocatedMB << " MB / " << s_telemetry.heapTotalMB << " MB\n\n";
-
-    log << "[FORENSIC ROOT CAUSE ANALYSIS]\n";
+    char reasonBuf[256] = {};
     if (!customReason.empty()) {
-        log << customReason << "\n";
+        std::snprintf(reasonBuf, sizeof(reasonBuf), "%s", customReason.c_str());
     } else if (code == EXCEPTION_ACCESS_VIOLATION && pExceptionInfo && pExceptionInfo->ExceptionRecord->NumberParameters >= 2) {
         ULONG_PTR targetAddr = pExceptionInfo->ExceptionRecord->ExceptionInformation[1];
         if (targetAddr == 0) {
-            log << "The thread attempted to read virtual memory address 0x00000000 (Null Pointer Dereference).\n";
-            log << "Caused by: Entity slot returned an unmapped node descriptor during fast corridor lookup.\n";
+            std::snprintf(reasonBuf, sizeof(reasonBuf),
+                          "The thread attempted to read virtual memory address 0x00000000 (Null Pointer Dereference).");
         } else {
-            log << "The thread attempted to access invalid virtual memory address 0x"
-                << std::hex << targetAddr << ".\n";
-            log << "Caused by: Boundary overrun in active entity array.\n";
+            std::snprintf(reasonBuf, sizeof(reasonBuf),
+                          "The thread attempted to access invalid virtual memory address 0x%p.",
+                          reinterpret_cast<void*>(targetAddr));
         }
     } else {
-        log << "Unhandled critical exception in RenderWare execution stream.\n";
+        std::snprintf(reasonBuf, sizeof(reasonBuf), "Unhandled critical exception in RenderWare execution stream.");
     }
-    log << "ACTION TAKEN: Game execution suspended safely. No system-level blue screen or hung process.\n";
-    log << "================================================================================\n\n";
-    log.flush();
+
+    char logBuf[2048] = {};
+    int len = std::snprintf(
+        logBuf, sizeof(logBuf),
+        "================================================================================\n"
+        "                    OVERDRIVE UNIVERSAL FORENSIC LOG v1.0\n"
+        "================================================================================\n"
+        "Timestamp         : %s IST\n"
+        "Exception Code    : 0x%08lX (%s)\n"
+        "Faulting Address  : 0x%08lX (Base Offset: +0x%08lX)\n"
+        "Identified Module : '%s'\n"
+        "Instruction Regs  : EAX: 0x%08lX  EBX: 0x%08lX  ECX: 0x%08lX  EDX: 0x%08lX\n"
+        "                    ESI: 0x%08lX  EDI: 0x%08lX  EBP: 0x%08lX  ESP: 0x%08lX\n\n"
+        "[OVERDRIVE SUBSYSTEM TELEMETRY]\n"
+        "Safety State      : %s\n"
+        "Registered Salt   : %s\n"
+        "Active Backup     : %s\n"
+        "LAA Status        : %s\n"
+        "Heap Allocation   : %zu MB / %zu MB\n\n"
+        "[FORENSIC ROOT CAUSE ANALYSIS]\n"
+        "%s\n"
+        "ACTION TAKEN: Game execution suspended safely. No system-level blue screen or hung process.\n"
+        "================================================================================\n\n",
+        timeStr,
+        code, codeDesc,
+        static_cast<unsigned long>(reinterpret_cast<uintptr_t>(addr)),
+        static_cast<unsigned long>(baseOffset),
+        modName,
+        rEax, rEbx, rEcx, rEdx, rEsi, rEdi, rEbp, rEsp,
+        s_telemetry.safetyState.c_str(),
+        s_telemetry.registeredSalt.c_str(),
+        s_telemetry.activeBackup.c_str(),
+        s_telemetry.laaEnabled ? "4096 MB Virtual Address Space Enabled" : "2048 MB Standard Address Space",
+        s_telemetry.heapAllocatedMB, s_telemetry.heapTotalMB,
+        reasonBuf
+    );
+
+    if (len > 0) {
+        DWORD written = 0;
+        WriteFile(hFile, logBuf, static_cast<DWORD>(len), &written, NULL);
+    }
+    CloseHandle(hFile);
 }
 
 LONG WINAPI OverDriveVEH::VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo) {
     if (!pExceptionInfo || !pExceptionInfo->ExceptionRecord) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    // Let SEH __try/__except memory probes handle expected invalid-pointer checks
+    if (IsMemoryProbeActive()) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
@@ -170,15 +207,17 @@ LONG WINAPI OverDriveVEH::VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptio
     {
         WriteForensicCrashLog(pExceptionInfo);
 
-        // Display graceful exit notification
-        MessageBoxW(
-            NULL,
-            L"OverDrive Crash Shield: Fatal engine fault intercepted!\n\n"
-            L"The crash has been captured and forensic telemetry recorded to OverDrive.log.\n"
-            L"Game process will now terminate cleanly without corrupting memory or save data.",
-            L"OverDrive Diagnostic Alert",
-            MB_OK | MB_ICONERROR | MB_SYSTEMMODAL
-        );
+        // Skip MessageBoxW on stack overflow so we don't double-fault on exhausted stack
+        if (code != EXCEPTION_STACK_OVERFLOW) {
+            MessageBoxW(
+                NULL,
+                L"OverDrive Crash Shield: Fatal engine fault intercepted!\n\n"
+                L"The crash has been captured and forensic telemetry recorded to OverDrive.log.\n"
+                L"Game process will now terminate cleanly without corrupting memory or save data.",
+                L"OverDrive Diagnostic Alert",
+                MB_OK | MB_ICONERROR | MB_SYSTEMMODAL
+            );
+        }
 
         ExitProcess(code);
     }

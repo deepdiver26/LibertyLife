@@ -58,6 +58,10 @@ namespace GTA3Engine {
     constexpr uintptr_t ADDR_POSSIBLY_REMOVE_VEH  = 0x00418430;
     constexpr float     PLAYER_VEH_PROTECT_DIST_SQ = 250.0f * 250.0f;
 
+    // CHud::SetHelpMessage(wchar_t* message, bool quick)
+    constexpr uintptr_t ADDR_SET_HELP_MSG_V10     = 0x005051E0;
+    constexpr uintptr_t ADDR_SET_HELP_MSG_V11     = 0x005052C0;
+
     inline bool ShouldPreservePlayerVehicle(bool hasBeenOwnedByPlayer, bool isBeingCarJacked, float distSqToCam) {
         return (hasBeenOwnedByPlayer || isBeingCarJacked) && (distSqToCam <= PLAYER_VEH_PROTECT_DIST_SQ);
     }
@@ -93,6 +97,7 @@ private:
 
     bool m_initialized = false;
     HMODULE m_hModule = nullptr;
+    std::string m_baseDir;
     LibertyLifeConfig m_config;
 
     GhostPedestrianPool m_ghostPool;

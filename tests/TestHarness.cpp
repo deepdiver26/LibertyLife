@@ -368,12 +368,12 @@ void Test_Milestones_HUD_Archetype_Waiver() {
     // 2. Archetype Spawner model resolution
     GhostPedestrian16 ghost{};
     ghost.archetypeID = ARCHETYPE_CIVILIAN_MALE;
-    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_PORTLAND_HARBOR, PHASE_COMMUTE_MORNING) == 48,
-                "Portland Harbor morning commute resolves to Dockworker model (48)");
-    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_TORRINGTON, PHASE_WORK_MORNING) == 34,
-                "Torrington work hours resolve to Corporate Suit model (34)");
-    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_RED_LIGHT_ZONE, PHASE_WEEKEND_LEISURE) == 43,
-                "Red Light weekend leisure resolves to Nightclubber model (43)");
+    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_PORTLAND_HARBOR, PHASE_COMMUTE_MORNING) == 53,
+                "Portland Harbor morning commute resolves to Dockworker model (53)");
+    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_TORRINGTON, PHASE_WORK_MORNING) == 59,
+                "Torrington work hours resolve to Corporate Suit model (59)");
+    TEST_ASSERT(ArchetypeSpawner::ResolveScheduledModel(ghost, DISTRICT_RED_LIGHT_ZONE, PHASE_WEEKEND_LEISURE) == 39,
+                "Red Light weekend leisure resolves to Nightclubber model (39)");
 
     // 3. Machine-Salted OverDrive_SessionKey Waiver
     std::string key = OverDriveWaiver::GenerateMachineSessionKey();
@@ -628,6 +628,14 @@ void Test_VehiclePersistenceGuard() {
                 "Unowned ambient traffic can despawn normally");
     TEST_ASSERT(!GTA3Engine::ShouldPreservePlayerVehicle(true, false, 300.0f * 300.0f),
                 "Player-owned vehicle beyond 250m despawns to avoid pool exhaustion");
+
+    // Verify INI config overrides street target load when passed to CalculateDynamicStreetLoad
+    LibertyLifeConfig customCfg{};
+    customCfg.dynamicStreetDensity = false;
+    customCfg.standardRoadTargetLoad = 77;
+    SpatialDistrictManager sdm;
+    TEST_ASSERT(sdm.CalculateDynamicStreetLoad(nullptr, PHASE_WORK_MORNING, false, &customCfg) == 77,
+                "INI standardRoadTargetLoad respected when dynamicStreetDensity is disabled");
 }
 
 int main() {

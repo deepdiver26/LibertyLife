@@ -145,6 +145,7 @@ public:
     size_t GetStandbyClassCount() const;
     uint32_t GetRecycledTimeoutCount() const { return m_recycledTimeoutCount; }
     uint32_t GetHubDespawnCount() const { return m_hubDespawnCount; }
+    float    GetSimClockSeconds() const { return m_simClockSeconds; }
 
     GhostPedestrian16* GetPed(size_t index);
     const GhostPedestrian16* GetPed(size_t index) const;

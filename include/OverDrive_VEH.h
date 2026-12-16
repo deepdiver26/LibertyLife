@@ -19,9 +19,17 @@ public:
 
     static void SetTelemetry(const OverDriveTelemetry& telemetry);
     static const OverDriveTelemetry& GetTelemetry();
+    static void SetLogPath(const std::string& logPath);
 
     // The actual VEH callback
     static LONG WINAPI VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo);
+
+    // RAII guard so SEH __try/__except probes bypass VEH crash termination
+    struct ScopedMemoryProbe {
+        ScopedMemoryProbe();
+        ~ScopedMemoryProbe();
+    };
+    static bool IsMemoryProbeActive();
 
     // Manual test trigger to verify log formatting
     static void WriteForensicCrashLog(PEXCEPTION_POINTERS pExceptionInfo, const std::string& customReason = "");

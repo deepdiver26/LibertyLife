@@ -60,7 +60,7 @@ bool OverDriveBackup::VerifyBackupIntegrity(const std::wstring& backupPath, cons
     size_t verifiedCount = 0;
 
     while (std::getline(manifestStream, line)) {
-        size_t colon = line.find(':');
+        size_t colon = line.rfind(':');
         if (colon == std::string::npos) continue;
 
         std::string relPathA = line.substr(0, colon);
@@ -98,16 +98,18 @@ bool OverDriveBackup::GenerateManifest(const std::wstring& backupPath, const std
     std::ofstream out(manifestFile, std::ios::trunc);
     if (!out.is_open()) return false;
 
+    size_t hashedCount = 0;
     for (const auto& relPath : targetFiles) {
         fs::path fullPath = bPath / relPath;
         std::string hash = ComputeFileSha256(fullPath.wstring());
         if (!hash.empty()) {
             std::string relA = fs::path(relPath).string();
             out << relA << ":" << hash << "\n";
+            hashedCount++;
         }
     }
 
-    return true;
+    return (hashedCount > 0);
 }
 
 void OverDriveBackup::ShowBackupRequiredModal(bool headlessTestMode) {

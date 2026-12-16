@@ -447,12 +447,26 @@ const StreetCorridor* SpatialDistrictManager::FindStreetByPoint(float x, float y
     return nullptr;
 }
 
-uint32_t SpatialDistrictManager::CalculateDynamicStreetLoad(const StreetCorridor* street, SchedulePhase phase, bool isWeekend) const {
+uint32_t SpatialDistrictManager::CalculateDynamicStreetLoad(const StreetCorridor* street, SchedulePhase phase, bool isWeekend,
+                                                            const LibertyLifeConfig* cfg) const {
+    if (cfg && !cfg->dynamicStreetDensity) {
+        return cfg->standardRoadTargetLoad;
+    }
+
     if (!street) {
-        return 30; // Default generic street load
+        return cfg ? cfg->standardRoadTargetLoad : 30; // Default generic street load
     }
 
     uint32_t baseLoad = street->targetLoad;
+    if (cfg) {
+        if (street->openness == STREET_OPEN_AVENUE || street->openness == STREET_POPULAR_PLAZA) {
+            baseLoad = cfg->popularStreetTargetLoad;
+        } else if (street->openness == STREET_STANDARD_ROAD) {
+            baseLoad = cfg->standardRoadTargetLoad;
+        } else if (street->openness == STREET_SECLUDED_ALLEY) {
+            baseLoad = cfg->secludedAlleyTargetLoad;
+        }
+    }
 
     switch (street->openness) {
     case STREET_OPEN_AVENUE:
@@ -465,8 +479,10 @@ uint32_t SpatialDistrictManager::CalculateDynamicStreetLoad(const StreetCorridor
             }
             return static_cast<uint32_t>(baseLoad * 0.4f); // 40 people daytime
         } else if (street->parentDistrict == DISTRICT_TORRINGTON || street->parentDistrict == DISTRICT_BEDFORD_POINT) {
-            // Corporate/Commercial plazas: peak daytime & lunch (100 people)
-            if (phase == PHASE_LUNCHTIME_DRIFT || phase == PHASE_WORK_MORNING || phase == PHASE_WORK_AFTERNOON) {
+            // Corporate/Commercial plazas: peak daytime, lunch & dinner (100 people)
+            if (phase == PHASE_COMMUTE_MORNING || phase == PHASE_WORK_MORNING ||
+                phase == PHASE_LUNCHTIME_DRIFT || phase == PHASE_WORK_AFTERNOON ||
+                phase == PHASE_EVENING_EGRESS || phase == PHASE_DINNER_DRIFT) {
                 return baseLoad; // 100 people
             }
             if (isWeekend) {
@@ -474,8 +490,9 @@ uint32_t SpatialDistrictManager::CalculateDynamicStreetLoad(const StreetCorridor
             }
             return static_cast<uint32_t>(baseLoad * 0.35f); // 35 people night
         } else if (street->parentDistrict == DISTRICT_CHINATOWN) {
-            // Chinatown open plaza: packed during lunch & afternoon (100 people)
-            if (phase == PHASE_LUNCHTIME_DRIFT || phase == PHASE_WORK_AFTERNOON || phase == PHASE_EVENING_LEISURE) {
+            // Chinatown open plaza: packed during lunch, afternoon, dinner & evening (100 people)
+            if (phase == PHASE_LUNCHTIME_DRIFT || phase == PHASE_WORK_AFTERNOON ||
+                phase == PHASE_DINNER_DRIFT || phase == PHASE_EVENING_LEISURE) {
                 return baseLoad; // 100 people
             }
             return static_cast<uint32_t>(baseLoad * 0.45f);
@@ -486,6 +503,16 @@ uint32_t SpatialDistrictManager::CalculateDynamicStreetLoad(const StreetCorridor
             }
             if (isWeekend) return 5; // Deserted on weekends
             return static_cast<uint32_t>(baseLoad * 0.6f);
+        } else if (street->parentDistrict == DISTRICT_BELLEVILLE_PARK) {
+            if (phase == PHASE_NIGHT_QUIET) {
+                return static_cast<uint32_t>(baseLoad * 0.2f);
+            }
+            return baseLoad;
+        } else if (street->parentDistrict == DISTRICT_FRANCIS_AIRPORT) {
+            if (phase == PHASE_NIGHT_QUIET) {
+                return static_cast<uint32_t>(baseLoad * 0.35f);
+            }
+            return baseLoad;
         }
         return baseLoad; // General open avenue default
     }

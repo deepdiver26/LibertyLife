@@ -1,21 +1,31 @@
 #include "../include/ArchetypeSpawner.h"
 
 int32_t ArchetypeSpawner::GetGTA3ModelID(uint8_t archetypeID) {
-    // Standard GTA III peds.ide model indices
+    // Verified GTA III data/default.ide model indices
     switch (archetypeID) {
-    case ARCHETYPE_CIVILIAN_MALE:   return 30; // MALE01
-    case ARCHETYPE_CIVILIAN_FEMALE: return 31; // FEMALE01
-    case ARCHETYPE_DOCKWORKER:      return 48; // DOCKWRK
-    case ARCHETYPE_CORPORATE_SUIT:  return 34; // B_MAN1
-    case ARCHETYPE_MAFIA_MOB:       return 10; // GANG01 (Mafia)
-    case ARCHETYPE_TRIAD_GANG:      return 12; // GANG03 (Triads)
-    case ARCHETYPE_DIABLO_GANG:     return 14; // GANG05 (Diablos)
-    case ARCHETYPE_YAKUZA:          return 16; // GANG07 (Yakuza)
-    case ARCHETYPE_NIGHTCLUBBER:    return 43; // PROSTITUTE / Clubber
-    case ARCHETYPE_DINER_VENDOR:    return 37; // SHOPKEEPER
-    case ARCHETYPE_TOURIST:         return 32; // MALE02
+    case ARCHETYPE_CIVILIAN_MALE:   return 30; // male02 (CIVMALE)
+    case ARCHETYPE_CIVILIAN_FEMALE: return 34; // female01 (CIVFEMALE)
+    case ARCHETYPE_DOCKWORKER:      return 53; // docker1 (CIVMALE)
+    case ARCHETYPE_CORPORATE_SUIT:  return 59; // b_man1 (CIVMALE)
+    case ARCHETYPE_MAFIA_MOB:       return 10; // gang01 (Mafia)
+    case ARCHETYPE_TRIAD_GANG:      return 12; // gang03 (Triads)
+    case ARCHETYPE_DIABLO_GANG:     return 14; // gang05 (Diablos)
+    case ARCHETYPE_YAKUZA:          return 16; // gang07 (Yakuza)
+    case ARCHETYPE_NIGHTCLUBBER:    return 39; // prostitute / clubber
+    case ARCHETYPE_DINER_VENDOR:    return 76; // shopper1 (CIVFEMALE)
+    case ARCHETYPE_TOURIST:         return 32; // fatmale01 (STAT_TOURIST)
     default:                        return 30;
     }
+}
+
+bool ArchetypeSpawner::IsFemaleModel(int32_t modelId) {
+    return (modelId == 34 || modelId == 35 || modelId == 36 || modelId == 37 ||
+            modelId == 38 || modelId == 39 || modelId == 40 || modelId == 43 ||
+            modelId == 44 || modelId == 47 || modelId == 48 || modelId == 51 ||
+            modelId == 52 || modelId == 56 || modelId == 62 || modelId == 63 ||
+            modelId == 64 || modelId == 66 || modelId == 68 || modelId == 71 ||
+            modelId == 73 || modelId == 76 || modelId == 77 || modelId == 78 ||
+            modelId == 80 || modelId == 82);
 }
 
 int32_t ArchetypeSpawner::ResolveScheduledModel(const GhostPedestrian16& ghost, DistrictID district, SchedulePhase phase) {

@@ -12,6 +12,7 @@
 
 static std::atomic<bool> g_running{ false };
 static std::thread g_workerThread;
+static HMODULE g_hModule = nullptr;
 
 // Inspects the current host executable's PE header to check if IMAGE_FILE_LARGE_ADDRESS_AWARE is set
 static bool CheckHostLAA() {
@@ -27,7 +28,81 @@ static bool CheckHostLAA() {
     return (pNt->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0;
 }
 
+static std::string GetModuleBaseDirA(HMODULE hMod) {
+    char buf[MAX_PATH] = {};
+    if (GetModuleFileNameA(hMod, buf, MAX_PATH)) {
+        std::string s(buf);
+        size_t pos = s.find_last_of("\\/");
+        if (pos != std::string::npos) {
+            return s.substr(0, pos + 1);
+        }
+    }
+    return "";
+}
+
 static void GameLoopThread() {
+    // Wait briefly so game initialization finishes off the OS loader lock
+    Sleep(150);
+
+    std::string baseDir = GetModuleBaseDirA(g_hModule);
+    if (!baseDir.empty()) {
+        OverDriveVEH::SetLogPath(baseDir + "OverDrive.log");
+    }
+
+    // 1. Install Vectored Exception Handler off loader lock
+    OverDriveVEH::InstallHandler();
+
+    // 2. Locate configuration file
+    std::wstring iniPath = ConfigManager::GetDefaultConfigPath();
+    LibertyLifeConfig config;
+    ConfigManager::LoadConfig(iniPath, config);
+
+    // 3. Validate waiver & backup BEFORE clamping so authorized EXTREME mode is preserved
+    bool waiverAuthorized = false;
+    if (config.uncappedActive || !config.overDriveSafeMode) {
+        std::wstring backupDir(config.backupDirectory.begin(), config.backupDirectory.end());
+        if (!OverDriveBackup::VerifyBackupIntegrity(backupDir, L".")) {
+            OverDriveBackup::ShowBackupRequiredModal();
+            return;
+        }
+        if (config.uncappedActive && OverDriveWaiver::ValidateSessionKey(config.sessionKey)) {
+            waiverAuthorized = true;
+        } else {
+            config.uncappedActive = false; // Invalid waiver -> clamp back to safe mode
+        }
+    }
+
+    // 4. OverDrive Fail-Safe Clamping Engine (skipped only when waiver & backup are both valid)
+    if (!waiverAuthorized) {
+        OverDriveClamping::EnforceSafetyFloor(iniPath, config);
+    }
+
+    // 5. Configure OverDrive Telemetry state
+    OverDriveTelemetry telemetry;
+    telemetry.safetyState = waiverAuthorized ? "WAIVER_SIGNED_UNCAPPED_ACTIVE" : "SAFE_CLAMPED_ACTIVE";
+    telemetry.registeredSalt = config.sessionKey.empty() ? "NONE_STANDARD" : config.sessionKey;
+    telemetry.activeBackup = waiverAuthorized ? "VERIFIED" : "SAFE_MODE_BYPASS";
+    telemetry.laaEnabled = CheckHostLAA();
+    telemetry.heapTotalMB = telemetry.laaEnabled ? 4096 : 2048;
+
+    MEMORYSTATUSEX memStatus{ sizeof(MEMORYSTATUSEX) };
+    if (GlobalMemoryStatusEx(&memStatus)) {
+        size_t usedBytes = memStatus.ullTotalVirtual - memStatus.ullAvailVirtual;
+        telemetry.heapAllocatedMB = usedBytes / (1024 * 1024);
+    }
+    OverDriveVEH::SetTelemetry(telemetry);
+
+    // 6. Initialize LibertyLife Core Simulation & Process Telemetry
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+    if (!baseDir.empty()) {
+        ProcessTelemetry::Instance().SetBaseDirectory(baseDir);
+    }
+    ProcessTelemetry::Instance().SetMax3DBudget(config.island3DBudget);
+    ProcessTelemetry::Instance().OnSessionStart(telemetry.laaEnabled);
+#endif
+    LibertyLifeCore::Instance().SetConfig(config);
+    LibertyLifeCore::Instance().Initialize(g_hModule);
+
     constexpr DWORD TICK_INTERVAL_MS = 100; // 10 Hz bubble & 2D transit simulation tick
     DWORD lastTick = GetTickCount();
 
@@ -43,60 +118,24 @@ static void GameLoopThread() {
 }
 
 static void OnPluginAttach(HMODULE hModule) {
-    // 1. Install Vectored Exception Handler immediately as supervisory shield
-    OverDriveVEH::InstallHandler();
-
-    // 2. Locate configuration file
-    std::wstring iniPath = ConfigManager::GetDefaultConfigPath();
-    LibertyLifeConfig config;
-    ConfigManager::LoadConfig(iniPath, config);
-
-    // 3. OverDrive Fail-Safe Clamping Engine: Floor Enforcement
-    // If cPedTurnLNPCLott < 100,000 ms, trips interrupt, rewrites disk, and renders modal
-    OverDriveClamping::EnforceSafetyFloor(iniPath, config);
-
-    // 4. Pre-Execution Backup Gatekeeper & Phase 3 Machine-Salted Waiver Check
-    if (config.uncappedActive || !config.overDriveSafeMode) {
-        std::wstring backupDir(config.backupDirectory.begin(), config.backupDirectory.end());
-        if (!OverDriveBackup::VerifyBackupIntegrity(backupDir, L".")) {
-            OverDriveBackup::ShowBackupRequiredModal();
-            return;
-        }
-        if (config.uncappedActive && !OverDriveWaiver::ValidateSessionKey(config.sessionKey)) {
-            config.uncappedActive = false; // Downgrade to Safe Clamped Mode if waiver key is invalid
-        }
-    }
-
-    // 5. Configure OverDrive Telemetry state
-    OverDriveTelemetry telemetry;
-    telemetry.safetyState = config.uncappedActive ? "WAIVER_SIGNED_UNCAPPED_ACTIVE" : "SAFE_CLAMPED_ACTIVE";
-    telemetry.registeredSalt = config.sessionKey.empty() ? "NONE_STANDARD" : config.sessionKey;
-    telemetry.activeBackup = config.uncappedActive ? "VERIFIED" : "SAFE_MODE_BYPASS";
-    telemetry.laaEnabled = CheckHostLAA();
-    telemetry.heapTotalMB = telemetry.laaEnabled ? 4096 : 2048;
-
-    MEMORYSTATUSEX memStatus{ sizeof(MEMORYSTATUSEX) };
-    if (GlobalMemoryStatusEx(&memStatus)) {
-        size_t usedBytes = memStatus.ullTotalVirtual - memStatus.ullAvailVirtual;
-        telemetry.heapAllocatedMB = usedBytes / (1024 * 1024);
-    }
-    OverDriveVEH::SetTelemetry(telemetry);
-
-    // 6. Initialize LibertyLife Core Simulation Loops & Process Telemetry
-#ifndef LIBERTYLIFE_NO_TELEMETRY
-    ProcessTelemetry::Instance().OnSessionStart(telemetry.laaEnabled);
-#endif
-    LibertyLifeCore::Instance().SetConfig(config);
-    LibertyLifeCore::Instance().Initialize(hModule);
-
-    // 7. Launch background simulation thread
+    // Keep DllMain minimal (no MessageBox, no join, no synchronous init under OS loader lock)
+    g_hModule = hModule;
     g_running = true;
-    g_workerThread = std::thread(GameLoopThread);
+    HANDLE hThread = CreateThread(
+        nullptr, 0,
+        [](LPVOID) -> DWORD {
+            GameLoopThread();
+            return 0;
+        },
+        nullptr, 0, nullptr);
+    if (hThread) {
+        CloseHandle(hThread);
+    }
 }
 
-static void OnPluginDetach() {
+static void OnPluginDetach(bool processTerminating) {
     g_running = false;
-    if (g_workerThread.joinable()) {
+    if (!processTerminating && g_workerThread.joinable()) {
         g_workerThread.join();
     }
     LibertyLifeCore::Instance().Shutdown();
@@ -113,7 +152,7 @@ BOOL WINAPI DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserved
         OnPluginAttach(hModule);
         break;
     case DLL_PROCESS_DETACH:
-        OnPluginDetach();
+        OnPluginDetach(lpReserved != nullptr);
         break;
     }
     return TRUE;

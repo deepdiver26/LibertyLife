@@ -169,12 +169,13 @@ void GhostPedestrianPool::UpdateVirtualTransit(float deltaRealSeconds, uint32_t 
 
             float fdx = freshTarget.x - freshOrigin.x;
             float fdy = freshTarget.y - freshOrigin.y;
+            uint16_t expiredTimeout = ped.stretchTimeoutSec;
             ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(std::sqrt(fdx * fdx + fdy * fdy));
             ped.transitFlags &= ~TRANSIT_SHIFT_COMPLETE;
             m_recycledTimeoutCount++;
 
             std::ostringstream ev;
-            ev << "[WATCHDOG_RECYCLE] Ped#" << idx << " timed out (> " << ped.stretchTimeoutSec
+            ev << "[WATCHDOG_RECYCLE] Ped#" << idx << " timed out (> " << expiredTimeout
                << "s) -> reassigned to stretch Node " << freshOrigin.id << "->" << freshTarget.id;
             PushDebugEvent(ev.str());
             continue;
@@ -293,24 +294,37 @@ bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t ar
     uint32_t nowSec = static_cast<uint32_t>(m_simClockSeconds);
     m_rayStats.removePedCaptured++;
 
+    size_t bestIdx = SIZE_MAX;
+    float bestDistSq = 1e18f;
     for (size_t idx = 0; idx < m_pool.size(); ++idx) {
-        auto& ped = m_pool[idx];
+        const auto& ped = m_pool[idx];
         if (ped.transitFlags & TRANSIT_RECONSTITUTED) {
-            ped.currentX = CompressCoord(worldX);
-            ped.currentY = CompressCoord(worldY);
-            ped.archetypeID = archetype;
-            ped.schedulePhase = schedulePhase;
-            ped.targetNodeID = targetNode;
-            ped.departureTime = nowSec;
-            ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(60.0f);
-            ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | (ped.transitFlags & TRANSIT_WORKING_CLASS);
-
-            std::ostringstream ev;
-            ev << "[REMOVEPED_CAPTURE] Slot#" << idx << " stored at (" << worldX << ", " << worldY
-               << ") -> target Node " << targetNode;
-            PushDebugEvent(ev.str());
-            return true;
+            float dx = DecompressCoord(ped.currentX) - worldX;
+            float dy = DecompressCoord(ped.currentY) - worldY;
+            float dSq = dx * dx + dy * dy;
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                bestIdx = idx;
+            }
         }
+    }
+
+    if (bestIdx != SIZE_MAX) {
+        auto& ped = m_pool[bestIdx];
+        ped.currentX = CompressCoord(worldX);
+        ped.currentY = CompressCoord(worldY);
+        ped.archetypeID = archetype;
+        ped.schedulePhase = schedulePhase;
+        ped.targetNodeID = targetNode;
+        ped.departureTime = nowSec;
+        ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(60.0f);
+        ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | (ped.transitFlags & TRANSIT_WORKING_CLASS);
+
+        std::ostringstream ev;
+        ev << "[REMOVEPED_CAPTURE] Slot#" << bestIdx << " stored at (" << worldX << ", " << worldY
+           << ") -> target Node " << targetNode;
+        PushDebugEvent(ev.str());
+        return true;
     }
 
     if (m_pool.size() < ISLAND_TOTAL_BUDGET) {
@@ -322,7 +336,8 @@ bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t ar
         ped.targetNodeID = targetNode;
         ped.departureTime = nowSec;
         ped.stretchTimeoutSec = CalculateStretchTimeoutSeconds(60.0f);
-        ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | TRANSIT_WORKING_CLASS;
+        uint16_t classFlag = ((m_pool.size() % 100) < 65) ? TRANSIT_WORKING_CLASS : TRANSIT_NONE;
+        ped.transitFlags = TRANSIT_ACTIVE | TRANSIT_WALKING | classFlag;
         m_pool.push_back(ped);
 
         std::ostringstream ev;
@@ -354,12 +369,13 @@ bool GhostPedestrianPool::DespawnAndStore(float worldX, float worldY, uint8_t ar
 #pragma pack(push, 1)
 struct PedDBHeader {
     uint32_t magic;       // 'LL2D' (0x44324C4C)
-    uint16_t version;     // 1
+    uint16_t version;     // 2 (includes simClockSeconds)
     uint8_t  islandId;    // Active IslandID
     uint8_t  reserved;
     uint32_t count;       // Number of GhostPedestrian16 records
     uint32_t recycled;    // WatchdogRecycled counter
     uint32_t hubEntries;  // HubEntries counter
+    float    simClockSec; // Restored m_simClockSeconds (v2+)
 };
 #pragma pack(pop)
 
@@ -369,12 +385,13 @@ bool GhostPedestrianPool::SaveToDB(const std::string& dbPath, IslandID island) c
     if (!out.is_open()) return false;
 
     PedDBHeader hdr{};
-    hdr.magic      = 0x44324C4Cu;
-    hdr.version    = 1;
-    hdr.islandId   = static_cast<uint8_t>(island);
-    hdr.count      = static_cast<uint32_t>(m_pool.size());
-    hdr.recycled   = m_recycledTimeoutCount;
-    hdr.hubEntries = m_hubDespawnCount;
+    hdr.magic       = 0x44324C4Cu;
+    hdr.version     = 2;
+    hdr.islandId    = static_cast<uint8_t>(island);
+    hdr.count       = static_cast<uint32_t>(m_pool.size());
+    hdr.recycled    = m_recycledTimeoutCount;
+    hdr.hubEntries  = m_hubDespawnCount;
+    hdr.simClockSec = m_simClockSeconds;
 
     out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
     out.write(reinterpret_cast<const char*>(m_pool.data()),
@@ -387,10 +404,18 @@ bool GhostPedestrianPool::LoadFromDB(const std::string& dbPath, IslandID expecte
     if (!in.is_open()) return false;
 
     PedDBHeader hdr{};
-    in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr));
-    if (!in.good() || hdr.magic != 0x44324C4Cu || hdr.version != 1) return false;
+    // Read v1 prefix first (20 bytes) so v1 DBs still load cleanly
+    constexpr std::streamsize V1_HEADER_SIZE = 20;
+    in.read(reinterpret_cast<char*>(&hdr), V1_HEADER_SIZE);
+    if (!in.good() || hdr.magic != 0x44324C4Cu || (hdr.version != 1 && hdr.version != 2)) return false;
     if (hdr.islandId != static_cast<uint8_t>(expectedIsland)) return false;
     if (hdr.count == 0 || hdr.count > MAX_GHOST_PEDS) return false;
+
+    float loadedClock = 0.0f;
+    if (hdr.version >= 2) {
+        in.read(reinterpret_cast<char*>(&loadedClock), sizeof(loadedClock));
+        if (!in.good()) return false;
+    }
 
     std::vector<GhostPedestrian16> loaded(hdr.count);
     in.read(reinterpret_cast<char*>(loaded.data()),
@@ -400,6 +425,7 @@ bool GhostPedestrianPool::LoadFromDB(const std::string& dbPath, IslandID expecte
     m_pool = std::move(loaded);
     m_recycledTimeoutCount = hdr.recycled;
     m_hubDespawnCount = hdr.hubEntries;
+    m_simClockSeconds = (hdr.version >= 2) ? loadedClock : 0.0f;
     return true;
 }
 

@@ -52,6 +52,15 @@ int wmain(int argc, wchar_t* argv[]) {
         return 4;
     }
 
+    LARGE_INTEGER fileSize{};
+    if (!GetFileSizeEx(hFile, &fileSize) ||
+        dosHeader.e_lfanew < static_cast<LONG>(sizeof(IMAGE_DOS_HEADER)) ||
+        static_cast<LONGLONG>(dosHeader.e_lfanew) + static_cast<LONGLONG>(sizeof(IMAGE_NT_HEADERS32)) > fileSize.QuadPart) {
+        std::wcerr << L"[ERROR] Invalid e_lfanew PE header offset.\n";
+        CloseHandle(hFile);
+        return 4;
+    }
+
     // 2. Seek to NT Headers
     SetFilePointer(hFile, dosHeader.e_lfanew, NULL, FILE_BEGIN);
     IMAGE_NT_HEADERS32 ntHeaders{};

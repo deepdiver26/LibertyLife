@@ -19,30 +19,37 @@ int wmain(int argc, wchar_t* argv[]) {
     std::wcout << L"Target backup dir   : " << backupDir.wstring() << L"\n\n";
 
     try {
+        if (!fs::exists(gameRoot / L"gta3.exe")) {
+            std::wcerr << L"[ERROR] gta3.exe not found in " << gameRoot.wstring()
+                       << L". Pass your GTA III folder as argument 1.\n";
+            return 1;
+        }
+
         if (!fs::exists(backupDir)) {
             fs::create_directories(backupDir);
         }
 
-        std::vector<std::wstring> filesToBackup = {
+        std::vector<std::wstring> candidateFiles = {
             L"gta3.exe",
+            L"data\\default.ide",
+            L"data\\handling.cfg",
             L"default.ide",
             L"handling.cfg"
         };
 
-        // Create sample placeholder files if in test environment and game files don't exist
-        for (const auto& f : filesToBackup) {
+        std::vector<std::wstring> backedUpFiles;
+        for (const auto& f : candidateFiles) {
             fs::path srcFile = gameRoot / f;
-            if (!fs::exists(srcFile)) {
-                std::ofstream placeholder(srcFile);
-                placeholder << "; OverDrive GTA III Reference Baseline Asset: " << fs::path(f).string() << "\n";
-            }
+            if (!fs::exists(srcFile)) continue;
 
             fs::path dstFile = backupDir / f;
+            fs::create_directories(dstFile.parent_path());
             fs::copy_file(srcFile, dstFile, fs::copy_options::overwrite_existing);
+            backedUpFiles.push_back(f);
             std::wcout << L"[BACKUP] Copied: " << f << L" -> " << dstFile.wstring() << L"\n";
         }
 
-        if (OverDriveBackup::GenerateManifest(backupDir.wstring(), filesToBackup)) {
+        if (OverDriveBackup::GenerateManifest(backupDir.wstring(), backedUpFiles)) {
             std::wcout << L"[SUCCESS] Generated backup.manifest with cryptographic SHA-256 hashes.\n";
         } else {
             std::wcerr << L"[ERROR] Failed to write backup.manifest.\n";

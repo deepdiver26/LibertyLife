@@ -144,6 +144,12 @@ namespace {
             MessageBoxW(g_hwndMain, L"gta3.exe not found in selected folder.", L"OverDrive LAA Patcher", MB_ICONERROR);
             return;
         }
+        std::error_code ec;
+        auto fileSz = fs::file_size(exePath, ec);
+        if (ec || fileSz < sizeof(IMAGE_DOS_HEADER) + sizeof(IMAGE_NT_HEADERS32)) {
+            MessageBoxW(g_hwndMain, L"gta3.exe is too small or unreadable.", L"OverDrive LAA Patcher", MB_ICONERROR);
+            return;
+        }
         std::fstream f(exePath, std::ios::in | std::ios::out | std::ios::binary);
         if (!f.is_open()) {
             MessageBoxW(g_hwndMain, L"Could not open gta3.exe (close the game first).", L"OverDrive LAA Patcher", MB_ICONERROR);
@@ -151,8 +157,10 @@ namespace {
         }
         IMAGE_DOS_HEADER dos{};
         f.read(reinterpret_cast<char*>(&dos), sizeof(dos));
-        if (dos.e_magic != IMAGE_DOS_SIGNATURE) {
-            MessageBoxW(g_hwndMain, L"Invalid DOS header.", L"OverDrive LAA Patcher", MB_ICONERROR);
+        if (dos.e_magic != IMAGE_DOS_SIGNATURE ||
+            dos.e_lfanew < static_cast<LONG>(sizeof(IMAGE_DOS_HEADER)) ||
+            static_cast<uint64_t>(dos.e_lfanew) + sizeof(IMAGE_NT_HEADERS32) > fileSz) {
+            MessageBoxW(g_hwndMain, L"Invalid or out-of-bounds PE header.", L"OverDrive LAA Patcher", MB_ICONERROR);
             return;
         }
         f.seekg(dos.e_lfanew, std::ios::beg);
@@ -181,8 +189,16 @@ namespace {
         fs::path p(exeDir);
         p = p.parent_path();
         if (fs::exists(p / L"gta3.exe")) return p.wstring();
-        fs::path desktopGta = L"C:\\Users\\Jainil\\Desktop\\GTA3\\GTA3";
-        if (fs::exists(desktopGta / L"gta3.exe")) return desktopGta.wstring();
+        if (fs::exists(p.parent_path() / L"gta3.exe")) return p.parent_path().wstring();
+
+        const wchar_t* commonPaths[] = {
+            L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Grand Theft Auto 3",
+            L"C:\\Program Files (x86)\\Rockstar Games\\GTAIII",
+            L"C:\\Games\\GTA3"
+        };
+        for (const wchar_t* cand : commonPaths) {
+            if (fs::exists(fs::path(cand) / L"gta3.exe")) return cand;
+        }
         return p.wstring();
     }
 
@@ -292,6 +308,16 @@ namespace {
                 SetStatus(L"Applied EXTREME Uncapped preset + Machine-Salted Waiver key!");
             } else if (id == ID_BTN_SAVE) {
                 ReadFieldsIntoConfig(g_cfg);
+                if (g_cfg.uncappedActive || !g_cfg.overDriveSafeMode) {
+                    fs::path gtaDir(GetControlText(ID_EDIT_GTADIR));
+                    fs::path backupDir = gtaDir / L"GTA3_OverDrive_Backup";
+                    if (!OverDriveBackup::VerifyBackupIntegrity(backupDir.wstring(), gtaDir.wstring())) {
+                        MessageBoxW(hwnd,
+                                    L"EXTREME / Uncapped mode requires a verified GTA3_OverDrive_Backup/backup.manifest.\n"
+                                    L"Run BackupTool.exe in your GTA III folder first, otherwise gta3.exe will refuse to boot uncapped.",
+                                    L"OverDrive Backup Required", MB_OK | MB_ICONWARNING);
+                    }
+                }
                 if (ConfigManager::SaveConfig(GetIniPath(), g_cfg)) {
                     SetStatus(L"Saved LibertyLife.ini successfully!");
                 } else {

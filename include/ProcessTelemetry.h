@@ -21,6 +21,8 @@ class ProcessTelemetry {
 public:
     static ProcessTelemetry& Instance();
 
+    void SetBaseDirectory(const std::string& baseDir);
+    void SetMax3DBudget(size_t budget) { m_max3DBudget = (budget > 0) ? budget : 200; }
     void OnSessionStart(bool laaEnabled);
     void RecordSample(size_t peds3D, size_t peds2D, uint64_t raycastsTotal);
     void OnSessionEnd();
@@ -46,6 +48,8 @@ private:
     ULONGLONG m_startTickMs = 0;
     std::string m_startTimeStr;
     std::string m_exePath;
+    std::string m_baseDir;
+    size_t m_max3DBudget = 200;
     ProcessMemorySample m_latest{};
     std::vector<ProcessMemorySample> m_samples;
 };

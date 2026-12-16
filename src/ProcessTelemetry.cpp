@@ -13,6 +13,29 @@ ProcessTelemetry& ProcessTelemetry::Instance() {
     return s_instance;
 }
 
+void ProcessTelemetry::SetBaseDirectory(const std::string& baseDir) {
+    m_baseDir = baseDir;
+    if (!m_baseDir.empty() && m_baseDir.back() != '\\' && m_baseDir.back() != '/') {
+        m_baseDir.push_back('\\');
+    }
+}
+
+static std::string EscapeHtmlStr(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (char c : in) {
+        switch (c) {
+        case '&':  out += "&amp;"; break;
+        case '<':  out += "&lt;"; break;
+        case '>':  out += "&gt;"; break;
+        case '"':  out += "&quot;"; break;
+        case '\'': out += "&#39;"; break;
+        default:   out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
 std::string ProcessTelemetry::CurrentTimestamp() {
     std::time_t now = std::time(nullptr);
     std::tm tmNow{};
@@ -58,7 +81,7 @@ void ProcessTelemetry::OnSessionStart(bool laaEnabled) {
     m_latest = CaptureCurrentMemory(0.0, 0, 0, 0);
     m_samples.push_back(m_latest);
 
-    std::ofstream log("LibertyLife_Process.log", std::ios::app);
+    std::ofstream log(m_baseDir + "LibertyLife_Process.log", std::ios::app);
     if (log.is_open()) {
         log << "\n================================================================================\n"
             << "[EXECUTABLE SESSION START]\n"
@@ -71,7 +94,7 @@ void ProcessTelemetry::OnSessionStart(bool laaEnabled) {
             << "--------------------------------------------------------------------------------\n"
             << "Timestamp           | Elapsed(s) | RAM(MB) | Peak(MB) | Priv(MB) | Virt(MB) | 3D/2D\n";
     }
-    WriteHtmlGraph();
+    WriteHtmlGraph(m_baseDir + "LibertyLife_Telemetry_Graph.html");
 }
 
 void ProcessTelemetry::RecordSample(size_t peds3D, size_t peds2D, uint64_t raycastsTotal) {
@@ -79,12 +102,17 @@ void ProcessTelemetry::RecordSample(size_t peds3D, size_t peds2D, uint64_t rayca
     m_latest = CaptureCurrentMemory(elapsed, peds3D, peds2D, raycastsTotal);
 
     if (m_samples.size() >= 1800) {
-        // Keep bounded (~1 hour at 2s intervals) by downsampling older half if very long session
-        m_samples.erase(m_samples.begin());
+        // True downsampling: keep every 2nd older sample so full-session trend is preserved
+        std::vector<ProcessMemorySample> compacted;
+        compacted.reserve(m_samples.size() / 2 + 1);
+        for (size_t i = 0; i < m_samples.size(); i += 2) {
+            compacted.push_back(std::move(m_samples[i]));
+        }
+        m_samples = std::move(compacted);
     }
     m_samples.push_back(m_latest);
 
-    std::ofstream log("LibertyLife_Process.log", std::ios::app);
+    std::ofstream log(m_baseDir + "LibertyLife_Process.log", std::ios::app);
     if (log.is_open()) {
         log << m_latest.timestamp << " | "
             << std::setw(10) << std::fixed << std::setprecision(1) << m_latest.elapsedSeconds << " | "
@@ -96,7 +124,7 @@ void ProcessTelemetry::RecordSample(size_t peds3D, size_t peds2D, uint64_t rayca
     }
 
     if ((m_samples.size() % 5) == 0) {
-        WriteHtmlGraph();
+        WriteHtmlGraph(m_baseDir + "LibertyLife_Telemetry_Graph.html");
     }
 }
 
@@ -126,7 +154,7 @@ void ProcessTelemetry::OnSessionEnd() {
     m_latest = CaptureCurrentMemory(elapsed, m_latest.peds3D, m_latest.peds2D, m_latest.raycastsTotal);
     m_samples.push_back(m_latest);
 
-    std::ofstream log("LibertyLife_Process.log", std::ios::app);
+    std::ofstream log(m_baseDir + "LibertyLife_Process.log", std::ios::app);
     if (log.is_open()) {
         log << "--------------------------------------------------------------------------------\n"
             << "[EXECUTABLE SESSION END]\n"
@@ -139,7 +167,7 @@ void ProcessTelemetry::OnSessionEnd() {
         AppendAsciiRamGraph(log);
         log << "================================================================================\n";
     }
-    WriteHtmlGraph();
+    WriteHtmlGraph(m_baseDir + "LibertyLife_Telemetry_Graph.html");
 }
 
 void ProcessTelemetry::WriteHtmlGraph(const std::string& htmlPath) const {
@@ -164,8 +192,9 @@ void ProcessTelemetry::WriteHtmlGraph(const std::string& htmlPath) const {
         double x = (n == 1) ? (W / 2.0) : (PAD + (static_cast<double>(i) / (n - 1)) * (W - 2 * PAD));
         double yRam  = H - PAD - (static_cast<double>(m_samples[i].workingSetMB) / maxRam) * (H - 2 * PAD);
         double yPriv = H - PAD - (static_cast<double>(m_samples[i].privateBytesMB) / maxRam) * (H - 2 * PAD);
-        double clampedPeds = (m_samples[i].peds3D > 200) ? 200.0 : static_cast<double>(m_samples[i].peds3D);
-        double yPed  = H - PAD - (clampedPeds / 200.0) * (H - 2 * PAD);
+        double maxPedsD = static_cast<double>(m_max3DBudget > 0 ? m_max3DBudget : 200);
+        double clampedPeds = (m_samples[i].peds3D > m_max3DBudget) ? maxPedsD : static_cast<double>(m_samples[i].peds3D);
+        double yPed  = H - PAD - (clampedPeds / maxPedsD) * (H - 2 * PAD);
         ramPts  << std::fixed << std::setprecision(1) << x << "," << yRam << " ";
         privPts << std::fixed << std::setprecision(1) << x << "," << yPriv << " ";
         pedPts  << std::fixed << std::setprecision(1) << x << "," << yPed << " ";
@@ -180,13 +209,13 @@ void ProcessTelemetry::WriteHtmlGraph(const std::string& htmlPath) const {
          << ".lbl{font-size:12px;color:#94a3b8;}.val{font-size:20px;font-weight:700;color:#38bdf8;}"
          << "</style></head><body><div class='card'>"
          << "<h2>LibertyLife & OverDrive — Executable & RAM Telemetry</h2>"
-         << "<p><b>Executable:</b> " << m_exePath << " (PID " << m_pid << ")<br>"
+         << "<p><b>Executable:</b> " << EscapeHtmlStr(m_exePath) << " (PID " << m_pid << ")<br>"
          << "<b>Started:</b> " << m_startTimeStr << " | <b>Last Sample:</b> " << m_latest.timestamp
          << " | <b>4GB LAA:</b> " << (m_laaEnabled ? "ENABLED" : "DISABLED") << "</p>"
          << "<div class='grid'>"
          << "<div class='stat'><div class='lbl'>Working Set RAM</div><div class='val'>" << m_latest.workingSetMB << " MB</div></div>"
          << "<div class='stat'><div class='lbl'>Peak Working Set</div><div class='val'>" << peakRam << " MB</div></div>"
-         << "<div class='stat'><div class='lbl'>3D Bubble Peds</div><div class='val'>" << m_latest.peds3D << " / 200</div></div>"
+         << "<div class='stat'><div class='lbl'>3D Bubble Peds</div><div class='val'>" << m_latest.peds3D << " / " << m_max3DBudget << "</div></div>"
          << "<div class='stat'><div class='lbl'>Uptime</div><div class='val'>" << std::fixed << std::setprecision(1) << m_latest.elapsedSeconds << " s</div></div>"
          << "</div>"
          << "<svg width='" << W << "' height='" << H << "' style='background:#0b1120;border-radius:8px;border:1px solid #334155;'>"
@@ -200,6 +229,6 @@ void ProcessTelemetry::WriteHtmlGraph(const std::string& htmlPath) const {
          << "</svg>"
          << "<p style='font-size:13px;color:#94a3b8;'>Legend: <span style='color:#38bdf8'>&#9644; Working Set RAM (MB)</span> &nbsp; "
          << "<span style='color:#a855f7'>&#9644; Private Commit RAM (MB)</span> &nbsp; "
-         << "<span style='color:#22c55e'>&#9644; 3D Bubble Peds (scaled 0-200)</span></p>"
+         << "<span style='color:#22c55e'>&#9644; 3D Bubble Peds (scaled 0-" << m_max3DBudget << ")</span></p>"
          << "</div></body></html>";
 }

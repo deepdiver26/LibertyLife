@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <vector>
+#include "Config.h"
 #include "GhostPedestrian.h"
 #include "Scheduler.h"
 
@@ -97,7 +98,8 @@ public:
 
     // Dynamic Street Load Evaluation
     const StreetCorridor* FindStreetByPoint(float x, float y, float z) const;
-    uint32_t CalculateDynamicStreetLoad(const StreetCorridor* street, SchedulePhase phase, bool isWeekend) const;
+    uint32_t CalculateDynamicStreetLoad(const StreetCorridor* street, SchedulePhase phase, bool isWeekend,
+                                        const LibertyLifeConfig* cfg = nullptr) const;
 
     // Crosswalk Gate Whitelist & Curb-Safe Road Block Zone
     void InitializeCrosswalkGates();

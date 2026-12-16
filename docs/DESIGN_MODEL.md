@@ -57,9 +57,9 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 
 ### 4.1 Per-Island Simulation Budget & `95m / 115m` Hysteresis Bubble
 * **Active Island Detection (`DetectActiveIsland`):**
-  * `ISLAND_PORTLAND` (`x >= 450`)
-  * `ISLAND_STAUNTON` (`-450 <= x < 450`)
-  * `ISLAND_SHORESIDE` (`x < -450`)
+  * `ISLAND_PORTLAND` (`x >= 600`)
+  * `ISLAND_STAUNTON` (`-400 <= x < 600`)
+  * `ISLAND_SHORESIDE` (`x < -400`)
 * **Per-Island Budget:** **200 visible 3D peds** inside the bubble + **600 tracked 2D peds** across the rest of the active island.
 * **Reconstitute (`2D → 3D`) at `95m`:** Evaluated at **10 Hz (`100 ms`)** and snapped to nearby footpath nodes (`CPathFind::FindNodeClosestToCoors`).
 * **Deallocate (`3D → 2D`) at `115m`:** Peds moving beyond `115m` (or despawned via `CPopulation::RemovePed`) return to `16 B` 2D coordinates. The `20m` hysteresis buffer eliminates boundary pop-in/out flickering.
