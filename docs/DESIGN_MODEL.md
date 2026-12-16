@@ -1,6 +1,6 @@
 # LibertyLife — City Simulation Design Model (From Scratch)
 
-> **Status:** Phase 1 Core Complete & Live (`v1.0.6.1`) | Phase 2 & Polish Queued  
+> **Status:** Phase 1 Core Complete & Live (`v1.0.11`) | Phase 2 & Polish Queued  
 > **Purpose:** Comprehensive, living technical & architectural reference capturing the complete LibertyLife city simulation model, GTA III engine hooks, persistence format, telemetry, and OverDrive runtime governance.
 
 ---
@@ -76,13 +76,13 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 ### 4.4 The Ped Brain (3D & 2D) & Hub Entry Despawn
 * **3D Brain (Inside `95m / 115m`):**
   * **Dual-Whisker `±30°` Raycasts:** Fires `+30°` and `-30°` checks (`3.0m` range) via `CWorld::ProcessLineOfSight` on the main thread to steer around obstacles (`Z`).
-  * **Curb-Safe Evasion (Anti-"Jump Into Road" Fix):** *(Design target)* Evasion biases away from road centerlines / back onto sidewalks instead of GTA III's panic-dive into oncoming traffic.
+  * **Curb-Safe Road Block Zone & Evasion (Anti-"Jump Into Road" Fix):** Implemented via `EnforceCurbSafePedPool` (projects roadward velocity off when within `12m` of road-center nodes and `>= 1.2m` off sidewalk center for `pedType` `4..15`, sliding peds along the curb) + `CPed::SetEvasiveDive` hook (cancels road-bound panic dives and steers inward toward sidewalk), with Crosswalk Gate whitelists at intersections.
   * **Hub Entry Despawn (`3.5m`):** Arriving within `3.5m` of a destination hub despawns cleanly (`HubEntries`) to avoid doorway pile-ups.
 * **2D Brain (Outside `115m`):**
   * Lightweight `(x, y)` vector advance at `~1.4 m/s`, checking `elapsed > z` and schedule transitions.
 
 ### 4.5 Debug Verification (`F9` HUD + Live Status)
-* Toggleable `F9` readout showing active **Island**, **`3D: X/200 | 2D: Y/600`**, **Working/Standby** counts, **Schedule Phase**, and **OverDrive** state.
+* Toggleable `F9` readout (`TelemetryHUD`) showing active **Island**, **Schedule Phase**, **District**, **Load Tier**, **Ghost Pool**, and **OverDrive** state via `CHud::SetHelpMessage` (`0x005051E0` v1.0 / `0x005052C0` v1.1), stripping `~x~` color tokens for in-game help box stability and only rendering when toggled by F9.
 
 ---
 
@@ -92,7 +92,8 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 * **Safety Clamping Engine:** Traps `cPedTurnLNPCLott < 100,000 ms` when uncapped mode is not authorized, immediately rewrites `LibertyLife.ini` on disk, and displays the *"Hold off cowboy!"* Win32 Aero modal.
 * **4GB Large Address Aware (LAA):** `ApplyLAA.exe` sets `IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020)` in `gta3.exe`'s PE header.
 * **Backup Integrity Gatekeeper:** SHA-256 `backup.manifest` verification via `BackupTool.exe`.
-* **VEH Crash Diagnostics (`OverDrive.log`):** Captures `0xC0000005` faults, x86 registers, heap usage, and faulting module/address telemetry.
+* **`OverDrive.exe` Parameter & Mod Utility:** Dark-mode Win32 GUI for editing `LibertyLife.ini` budgets/multipliers/timeouts, applying presets (`Safe Default`, `Rush Hour`, `EXTREME`), patching 4GB LAA, verifying backups, and launching GTA III.
+* **VEH Crash & Hang Shield Diagnostics (`OverDrive.log`):** Uses Win32 `TlsAlloc()`-backed SEH memory probes (`ScopedMemoryProbe`) and captures `0xC0000005`/fatal faults, x86 registers, heap usage, and faulting module/offset. Includes `PollHangWatchdog` (`45s` loading-screen grace / `15s` in-game freeze timeout) which suspends the frozen main window thread to log its exact `EIP`, `ESP`, `EBP`, and module/offset before cleanly terminating.
 * **Machine-Salted Waiver (`OverDrive_SessionKey`):** Hardware-salted `XXXX-XXXX-XXXX-SESSION` key gating `OverDrive_UncappedActive = 1`.
 
 ---
@@ -106,17 +107,20 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 
 ---
 
-## 7. Implemented Engine Hooks, Map Coverage & Telemetry (`v1.0.0` – `v1.0.6.1`)
+## 7. Implemented Engine Hooks, Map Coverage & Telemetry (`v1.0.0` – `v1.0.11`)
 
 ### 7.1 GTA III Main-Thread Engine Hooks (`v1.0` & `v1.1` Verified)
 | Symbol | v1.0 Address | v1.1 Address | Role in LibertyLife |
 |---|---|---|---|
-| `CGame::Process` | `0x0048C850` | `0x0048C950` | Main-thread frame hook (`E8` relocated trampoline); drains deferred objectives & runs 10 Hz whiskers/snaps |
-| `CPopulation::AddPed` | `0x004F5290` | `0x004F5330` | 7-byte detour; swaps ambient ped models (`CStreaming` checked) & queues Working Class objectives |
-| `CPopulation::RemovePed` | `0x004F5700` | `0x004F57A0` | 5-byte detour; prunes pending objectives & captures despawning peds into 2D `GhostPedestrianPool` |
+| `CGame::Process` | `0x0048C850` | `0x0048C950` | Main-thread frame hook (`E8` relocated `VirtualAlloc` trampoline); installs gameplay detours at `MainTicks >= 2`, drains deferred objectives, runs 10 Hz whiskers/snaps & `EnforceCurbSafePedPool`, and pushes F9 HUD |
+| `CPopulation::AddPed` | `0x004F5280` | `0x004F5330` | 7-byte detour; swaps ambient on-foot ped models (`default.ide` / `CStreaming` checked) & queues Working Class objectives |
+| `CPopulation::RemovePed` | `0x004F56F0` | `0x004F57A0` | 5-byte detour; prunes pending objectives & captures despawning peds into 2D `GhostPedestrianPool` |
+| `CPed::SetEvasiveDive` | `0x004D33A0` | `0x004D3440` | 5-byte `__thiscall` detour; blocks road-bound panic dives and steers `pedType` `4..15` inward toward sidewalk |
+| `CCarCtrl::PossiblyRemoveVehicle` | `0x00418430` | `0x00418430` | 5-byte detour; preserves player-owned (`+0x1F7 & 0x04`) and carjacked (`& 0x10`) vehicles within `250m` |
 | `CPed::SetObjective` | `0x004D8A90` | `0x004D8B30` | Assigns `OBJECTIVE_GOTO_AREA_ON_FOOT` (`21`) only when `m_bInVehicle` (`+0x314`) is `0` |
-| `CWorld::ProcessLineOfSight` | `0x004AF970` | `0x004AFA60` | Real main-thread `±30°` whisker collision checks (`RealLOS`) |
-| `CPathFind::FindNodeClosestToCoors` | `0x0042CC30` | `0x0042CC30` | 5-arg sidewalk node snapping against `ThePaths` (`0x008F6754` v1.0 / `0x008F690C` v1.1) |
+| `CWorld::ProcessLineOfSight` | `0x004AF970` | `0x004AFA60` | Real main-thread `±30°` whisker collision checks (`RealLOS`) from active walking 3D peds |
+| `CPathFind::FindNodeClosestToCoors` | `0x0042CC30` | `0x0042CC30` | 5-arg road/sidewalk node queries against `ThePaths` (`0x008F6754` v1.0 / `0x008F690C` v1.1) |
+| `CHud::SetHelpMessage` | `0x005051E0` | `0x005052C0` | 3-arg help box renderer for user-toggled `F9` Telemetry HUD |
 
 ### 7.2 Full 3-Island Map Coverage (22 Districts)
 * **Portland (9):** `Trenton`, `Portland Harbor`, `Saint Mark's`, `Hepburn Heights`, `Chinatown`, `Red Light District`, `Callahan Point`, `Atlantic Quays`, `Portland View`.
@@ -131,4 +135,4 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 * **`LibertyLife_Status.log` (2s) & `LibertyLife_Debug.log` (10 Hz up to 1 GB):** Real timestamp, in-game day/time, schedule phase, latest saved mission (`GTA3sf*.b`), hook counters, footpath stretch breakdowns, and per-ped traces.
 * **`ProcessTelemetry` (`LibertyLife_Process.log` & `LibertyLife_Telemetry_Graph.html`):** Session start/end, uptime, Working/Peak/Private/Virtual RAM, ASCII RAM chart, and SVG polyline graph.
 * **Release Channels (`D:\LibertyLife_Releases\` & `releases/`):** Timestamped Dev (`-alpha`, full telemetry) and Production (`LIBERTYLIFE_NO_TELEMETRY=1`) `.asi` builds.
-* **Automated Verification (`TestHarness.exe`):** 14 test suites (**104 / 104 tests passing**).
+* **Automated Verification (`TestHarness.exe`):** 16 test suites (**118 / 118 tests passing**).

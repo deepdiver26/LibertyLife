@@ -311,7 +311,7 @@ namespace {
             float px = 0.0f, py = 0.0f, pz = 0.0f;
 
             if (SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVehicle) && inVehicle == 0 &&
-                SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) && (pedType == 4 || pedType == 5) &&
+                SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) && (pedType >= 4 && pedType <= 15) &&
                 SafeReadMemory(base + CPED_OFFSET_POS, px) &&
                 SafeReadMemory(base + CPED_OFFSET_POS + 4, py) &&
                 SafeReadMemory(base + CPED_OFFSET_POS + 8, pz)) {
@@ -335,7 +335,7 @@ namespace {
                             threatOnSidewalkSide = (awayX * dxR + awayY * dyR) > 0.0f;
                         }
 
-                        if (distRoadSq < 36.0f && (distSwSq <= distRoadSq || threatOnSidewalkSide)) {
+                        if (distRoadSq < 144.0f && (distSwSq <= distRoadSq || threatOnSidewalkSide)) {
                             // Cancel road-bound panic dive and steer inward toward sidewalk
                             float len = std::sqrt(distSwSq);
                             if (len > 0.05f) {
@@ -386,7 +386,7 @@ namespace {
     void FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY);
 
     // Curb-Safe Road Block Zone enforcement for active on-foot ambient peds (with 1.0m spatial cache)
-    void EnforceCurbSafePedPool(float camX, float camY) {
+    void EnforceCurbSafePedPool(float camX, float camY, bool fireWhiskers) {
         uintptr_t poolPtrAddr = g_isVersion11 ? GTA3Engine::ADDR_PED_POOL_V11 : GTA3Engine::ADDR_PED_POOL_V10;
         uintptr_t poolPtr = 0;
         if (!SafeReadMemory(poolPtrAddr, poolPtr) || poolPtr == 0) return;
@@ -420,7 +420,7 @@ namespace {
             uint8_t inVehicle = 1;
             int32_t pedType = -1;
             if (!SafeReadMemory(ped + CPED_OFFSET_IN_VEHICLE, inVehicle) || inVehicle != 0) continue;
-            if (!SafeReadMemory(ped + CPED_OFFSET_PED_TYPE, pedType) || (pedType != 4 && pedType != 5)) continue;
+            if (!SafeReadMemory(ped + CPED_OFFSET_PED_TYPE, pedType) || (pedType < 4 || pedType > 15)) continue;
 
             float px = 0.0f, py = 0.0f, pz = 0.0f;
             if (!SafeReadMemory(ped + CPED_OFFSET_POS, px) ||
@@ -445,8 +445,8 @@ namespace {
             float speedSq = vx * vx + vy * vy;
             if (speedSq < 0.0001f || speedSq > 4.0f) continue; // Skip stationary or uninitialized/extreme velocities
 
-            // Fire real +-30 deg LOS whiskers from actual walking 3D pedestrians along their heading
-            if (whiskerProbesThisTick < 4) {
+            // Fire real +-30 deg LOS whiskers from actual walking 3D pedestrians along their heading (10 Hz)
+            if (fireWhiskers && whiskerProbesThisTick < 4) {
                 g_mainStage = "CURB_WHISKER";
                 float invSpd = 1.0f / std::sqrt(speedSq);
                 FireMainThreadWhiskers(Vec3{ px, py, pz }, vx * invSpd, vy * invSpd);
@@ -547,6 +547,16 @@ namespace {
             g_pendingObjectives.clear();
         }
 
+        // Per-frame curb-safe velocity clamp so CPed::ProcessControl cannot push peds onto roadbed
+        float frameCamX = 0.0f, frameCamY = 0.0f;
+        if (SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, frameCamX) &&
+            SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, frameCamY) &&
+            (frameCamX != 0.0f || frameCamY != 0.0f)) {
+            g_mainStage = "CURB_POOL_ENTER";
+            EnforceCurbSafePedPool(frameCamX, frameCamY, false);
+            g_mainStage = "CURB_POOL_EXIT";
+        }
+
         // Main-thread 10 Hz simulation bridge (100 ms throttle)
         static DWORD s_lastMainTick = 0;
         DWORD now = GetTickCount();
@@ -567,7 +577,7 @@ namespace {
                     g_sidewalkSnaps++;
                 }
                 g_mainStage = "CURB_POOL_ENTER";
-                EnforceCurbSafePedPool(camX, camY);
+                EnforceCurbSafePedPool(camX, camY, true);
                 g_mainStage = "CURB_POOL_EXIT";
 
                 // Render F9 Telemetry HUD in-game only after user presses F9 (never auto-flash on load)

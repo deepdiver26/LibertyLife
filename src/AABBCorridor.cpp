@@ -655,8 +655,12 @@ bool SpatialDistrictManager::ProjectCurbSafeVelocity(
     const float dyS = sidewalkY - posY;
     const float distSidewalkSq = dxS * dxS + dyS * dyS;
 
-    // Only clamp when near the road-bed (< 4.0m) and closer to road than sidewalk (or stepping toward road)
-    if (distRoadSq > 16.0f || distRoadSq < 0.0001f) {
+    // Road nodes sit at the road center (6-10m from curb); clamp when within 12m of road center
+    // and either off the sidewalk center (>= 1.2m from sidewalk node) or already closer to road.
+    if (distRoadSq > 144.0f || distRoadSq < 0.0001f) {
+        return false;
+    }
+    if (distSidewalkSq < 1.44f && distRoadSq > distSidewalkSq) {
         return false;
     }
 
