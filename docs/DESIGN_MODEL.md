@@ -86,8 +86,10 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 
 ---
 
-## 5. OverDrive Runtime Governance
-* **Safety Clamping Engine:** Traps `cPedTurnLNPCLott < 100,000 ms`, immediately rewrites `LibertyLife.ini` on disk, and displays the *"Hold off cowboy!"* Win32 Aero modal.
+## 5. OverDrive Runtime Governance & Parameter Utility
+**OverDrive** is designed as a **GTA III parameter-tuning & mod-management utility (CurseForge-style for GTA III)**—giving users direct control to edit simulation/engine parameters and push them to extreme/uncapped limits if desired, backed by cryptographic safety checks and forensic crash diagnostics:
+* **Extreme Parameter Tuning (`LibertyLife.ini`):** Users can tune population budgets, density multipliers, and timing intervals, or unlock uncapped extreme values via `OverDrive_SessionKey`.
+* **Safety Clamping Engine:** Traps `cPedTurnLNPCLott < 100,000 ms` when uncapped mode is not authorized, immediately rewrites `LibertyLife.ini` on disk, and displays the *"Hold off cowboy!"* Win32 Aero modal.
 * **4GB Large Address Aware (LAA):** `ApplyLAA.exe` sets `IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020)` in `gta3.exe`'s PE header.
 * **Backup Integrity Gatekeeper:** SHA-256 `backup.manifest` verification via `BackupTool.exe`.
 * **VEH Crash Diagnostics (`OverDrive.log`):** Captures `0xC0000005` faults, x86 registers, heap usage, and faulting module/address telemetry.

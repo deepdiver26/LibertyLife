@@ -58,9 +58,12 @@ Instead of despawning citizens into the void when you turn around, off-screen pe
   <img src="assets/OverdriveIndent.png" alt="OverDrive Runtime Subsystem" width="560" />
 </p>
 
-## OverDrive Runtime Governance
+## OverDrive Runtime Governance & Parameter Utility
 
-* **Safety Clamping Engine:** Traps unsafe intervals (`cPedTurnLNPCLott < 100,000 ms`), rewrites `LibertyLife.ini` on disk immediately, and shows the Win32 Aero safety prompt.
+**OverDrive** is both LibertyLife's runtime safety shield and a **CurseForge-style GTA III parameter-tuning & mod utility**—letting players inspect, customize, and push simulation parameters to the extreme (with cryptographic backups and hardware-salted waivers when bypassing safe limits):
+
+* **Extreme Parameter Tuning (`LibertyLife.ini`):** Edit population budgets, density multipliers, spawn intervals, and simulation caps, with an explicit opt-in `OverDrive_SessionKey` waiver (`OverDrive_UncappedActive = 1`) for uncapped/extreme stress runs.
+* **Safety Clamping Engine:** Traps unsafe intervals (`cPedTurnLNPCLott < 100,000 ms`) when uncapped mode isn't authorized, rewrites `LibertyLife.ini` on disk immediately, and shows the Win32 Aero safety prompt.
 * **VEH Crash Diagnostics (`OverDrive.log`):** Captures `0xC0000005` faults, x86 registers, heap usage, and faulting module/address telemetry.
 * **4GB Large Address Aware (`ApplyLAA.exe`):** Patches `IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020)` into `gta3.exe`.
 * **Backup Gatekeeper (`BackupTool.exe`):** SHA-256 `backup.manifest` verification.
