@@ -1,7 +1,5 @@
 #pragma once
 
-#include <windows.h>
-#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -26,30 +24,25 @@ class DebugMenu {
 public:
     static DebugMenu& Instance();
 
-    void Start();
-    void Stop();
-    void PollToggleKey(); // F10 edge-triggered toggle
+    void Start() {}
+    void Stop() {}
+    void PollToggleKey(); // F10 toggle, Up/Down navigate, Enter execute
     void ToggleVisible();
-    bool IsVisible() const { return m_visible.load(); }
+    bool IsVisible() const { return m_visible; }
 
-    void SetStatusText(const std::string& text);
+    void SetStatusText(const std::string&) {}
+    std::string GetInGameHudLine() const;
     DebugCommand PopPendingCommand();
 
 private:
     DebugMenu() = default;
-    ~DebugMenu();
+    ~DebugMenu() = default;
 
-    static DWORD WINAPI UiThreadProc(LPVOID param);
-    static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-    void CreateControls(HWND hwnd);
-
-    std::atomic<bool> m_running{ false };
-    std::atomic<bool> m_visible{ false };
-    std::atomic<int>  m_pendingCmd{ 0 };
+    bool m_visible = false;
     bool m_prevF10Down = false;
-
-    HANDLE m_uiThread = nullptr;
-    HWND m_hwnd = nullptr;
-    HWND m_statusLabel = nullptr;
-    HBRUSH m_bgBrush = nullptr;
+    bool m_prevUpDown = false;
+    bool m_prevDownDown = false;
+    bool m_prevEnterDown = false;
+    int  m_selectedIndex = 0;
+    DebugCommand m_pendingCmd = DebugCommand::NONE;
 };

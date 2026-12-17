@@ -762,6 +762,30 @@ namespace {
                         g_isVersion11 ? GTA3Engine::ADDR_SET_HELP_MSG_V11 : GTA3Engine::ADDR_SET_HELP_MSG_V10);
                     setHelp(emptyMsg, true, false);
                 }
+
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+                // Render in-game F10 Debug Menu via CHud::SetHelpMessage (works in exclusive fullscreen)
+                static std::string s_prevDbgLine;
+                static DWORD s_lastDbgPushMs = 0;
+                if (g_mainThreadTicks >= 5 && DebugMenu::Instance().IsVisible()) {
+                    std::string dbgLine = DebugMenu::Instance().GetInGameHudLine();
+                    if (!dbgLine.empty() && (dbgLine != s_prevDbgLine || (now - s_lastDbgPushMs) >= 2500)) {
+                        s_prevDbgLine = dbgLine;
+                        s_lastDbgPushMs = now;
+                        std::wstring dbgWide(dbgLine.begin(), dbgLine.end());
+                        if (dbgWide.size() > 110) dbgWide.resize(110);
+                        auto setHelp = reinterpret_cast<SetHelpMsgFn>(
+                            g_isVersion11 ? GTA3Engine::ADDR_SET_HELP_MSG_V11 : GTA3Engine::ADDR_SET_HELP_MSG_V10);
+                        setHelp(const_cast<wchar_t*>(dbgWide.c_str()), true, false);
+                    }
+                } else if (!s_prevDbgLine.empty()) {
+                    s_prevDbgLine.clear();
+                    wchar_t emptyMsg[2] = L"";
+                    auto setHelp = reinterpret_cast<SetHelpMsgFn>(
+                        g_isVersion11 ? GTA3Engine::ADDR_SET_HELP_MSG_V11 : GTA3Engine::ADDR_SET_HELP_MSG_V10);
+                    setHelp(emptyMsg, true, false);
+                }
+#endif
             }
         }
         g_mainStage = "FRAME_DONE";
