@@ -48,7 +48,7 @@ void DebugMenu::PollToggleKey() {
 
     bool up = (GetAsyncKeyState(VK_UP) & 0x8000) != 0;
     bool down = (GetAsyncKeyState(VK_DOWN) & 0x8000) != 0;
-    bool enter = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
+    bool apply = (GetAsyncKeyState(VK_RIGHT) & 0x8000) != 0;
 
     if (up && !m_prevUpDown) {
         m_selectedIndex = (m_selectedIndex - 1 + kItemCount) % kItemCount;
@@ -56,13 +56,13 @@ void DebugMenu::PollToggleKey() {
     if (down && !m_prevDownDown) {
         m_selectedIndex = (m_selectedIndex + 1) % kItemCount;
     }
-    if (enter && !m_prevEnterDown) {
+    if (apply && !m_prevEnterDown) {
         m_pendingCmd = kItems[m_selectedIndex].cmd;
     }
 
     m_prevUpDown = up;
     m_prevDownDown = down;
-    m_prevEnterDown = enter;
+    m_prevEnterDown = apply;
 }
 
 DebugCommand DebugMenu::PopPendingCommand() {
@@ -76,6 +76,6 @@ std::string DebugMenu::GetInGameHudLine() const {
     std::ostringstream oss;
     oss << "[F10 Debug " << (m_selectedIndex + 1) << "/" << kItemCount << "] "
         << kItems[m_selectedIndex].label
-        << " | Up/Down: Select | Enter: Apply";
+        << " - Up/Down: Select - Right: Apply";
     return oss.str();
 }
