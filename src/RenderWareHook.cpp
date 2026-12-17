@@ -3,7 +3,9 @@
 #include "../include/ProcessTelemetry.h"
 #include "../include/ArchetypeSpawner.h"
 #include "../include/OverDrive_VEH.h"
+#ifndef LIBERTYLIFE_NO_TELEMETRY
 #include "../include/DebugMenu.h"
+#endif
 #include <windows.h>
 #include <shlobj.h>
 #include <filesystem>
@@ -1038,7 +1040,9 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
     m_districtManager.InitializeCrosswalkGates();
     m_busTransit.InitializeDefaultRoutes();
     m_cityEvents.Initialize();
+#ifndef LIBERTYLIFE_NO_TELEMETRY
     DebugMenu::Instance().Start();
+#endif
 
     size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
     size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
@@ -1060,7 +1064,9 @@ void LibertyLifeCore::Shutdown() {
     m_ghostPool.SaveToDB(GetIslandDBPath(m_baseDir, m_activeIsland), m_activeIsland);
     m_ghostPool.SaveToDB(m_baseDir + "LibertyLife_2DPedDB.bin", m_activeIsland);
     m_ghostPool.SaveToCSV(m_baseDir + "LibertyLife_2DPedDB.csv", m_activeIsland, &LookupDistrictName2D, &m_districtManager);
+#ifndef LIBERTYLIFE_NO_TELEMETRY
     DebugMenu::Instance().Stop();
+#endif
     m_initialized = false;
 }
 
@@ -1137,7 +1143,9 @@ void LibertyLifeCore::SyncLiveGameState() {
                 m_ghostPool.SaveToDB(GetIslandDBPath(m_baseDir, m_activeIsland), m_activeIsland);
                 m_ghostPool.SaveToDB(m_baseDir + "LibertyLife_2DPedDB.bin", m_activeIsland);
                 m_ghostPool.SaveToCSV(m_baseDir + "LibertyLife_2DPedDB.csv", m_activeIsland, &LookupDistrictName2D, &m_districtManager);
+#ifndef LIBERTYLIFE_NO_TELEMETRY
     DebugMenu::Instance().Stop();
+#endif
             }
 
             // Update lock-free HUD snapshot cache for F9 overlay
@@ -1352,6 +1360,7 @@ void LibertyLifeCore::OnEngineTick(float deltaSeconds) {
     if (!m_initialized) return;
 
     TelemetryHUD::Instance().PollToggleKey();
+#ifndef LIBERTYLIFE_NO_TELEMETRY
     DebugMenu::Instance().PollToggleKey();
 
     static WeatherType s_debugWeather = WeatherType::SUNNY;
@@ -1417,6 +1426,7 @@ void LibertyLifeCore::OnEngineTick(float deltaSeconds) {
                << " | CurbClamps=" << g_curbClampsApplied << " | Bus=" << m_busTransit.GetActive3DBusCount(m_activeIsland);
         DebugMenu::Instance().SetStatusText(dbgOss.str());
     }
+#endif
     SyncLiveGameState();
 
     // Pause scheduler & lottery progression when CGame::Process is paused (menus / minimized)
