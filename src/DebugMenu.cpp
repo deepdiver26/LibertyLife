@@ -59,7 +59,10 @@ void DebugMenu::ToggleVisible() {
     bool next = !m_visible.load();
     m_visible.store(next);
     if (m_hwnd) {
-        ShowWindow(m_hwnd, next ? SW_SHOWNOACTIVATE : SW_HIDE);
+        ShowWindowAsync(m_hwnd, next ? SW_SHOW : SW_HIDE);
+        if (next) {
+            SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
     }
 }
 
