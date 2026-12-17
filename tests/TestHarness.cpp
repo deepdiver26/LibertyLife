@@ -616,6 +616,19 @@ void Test_CurbSafeRoadBlockAndCrosswalkGates() {
     );
     TEST_ASSERT(!gateClamped && std::abs(gateVy - (-0.5f)) < 0.01f,
                 "Crosswalk gate whitelist allows crossing road cleanly");
+
+    // 4. Hard recovery: ped already closer to road center than sidewalk gets steered back even if moving away from road center
+    float recVx = 0.0f, recVy = 0.0f;
+    bool recClamped = SpatialDistrictManager::ProjectCurbSafeVelocity(
+        0.0f, 1.0f,
+        0.0f, 0.2f,
+        0.0f, 0.0f,
+        0.0f, 4.0f,
+        false,
+        recVx, recVy
+    );
+    TEST_ASSERT(recClamped && recVy > 0.0f,
+                "Ped on roadbed (closer to road than sidewalk) is steered back to sidewalk");
 }
 
 void Test_VehiclePersistenceGuard() {

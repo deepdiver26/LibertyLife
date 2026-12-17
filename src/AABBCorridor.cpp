@@ -779,6 +779,16 @@ bool SpatialDistrictManager::ProjectCurbSafeVelocity(
     const float ny = dyR * invLen;
     const float velTowardRoad = velX * nx + velY * ny;
 
+    // Hard recovery: if ped is already closer to road center than sidewalk, steer straight back to sidewalk regardless of heading
+    if (distRoadSq < distSidewalkSq && distSidewalkSq > 0.001f) {
+        const float origSpeed = std::sqrt(velX * velX + velY * velY);
+        const float invS = 1.0f / std::sqrt(distSidewalkSq);
+        const float pushSpeed = (origSpeed > 0.04f) ? origSpeed : 0.06f;
+        outVelX = (dxS * invS) * pushSpeed;
+        outVelY = (dyS * invS) * pushSpeed;
+        return true;
+    }
+
     if (velTowardRoad > 0.0f) {
         const float origSpeedSq = velX * velX + velY * velY;
         // Project out the roadward normal component so the ped slides cleanly along the curb
@@ -791,13 +801,6 @@ bool SpatialDistrictManager::ProjectCurbSafeVelocity(
             const float scale = (std::sqrt(origSpeedSq) * 0.75f) / std::sqrt(projSpeedSq);
             outVelX *= scale;
             outVelY *= scale;
-        }
-
-        // If already closer to the road than the sidewalk, apply strong inward curb pull back to sidewalk
-        if (distRoadSq < distSidewalkSq && distSidewalkSq > 0.001f) {
-            const float invS = 1.0f / std::sqrt(distSidewalkSq);
-            outVelX += (dxS * invS) * 0.08f;
-            outVelY += (dyS * invS) * 0.08f;
         }
         return true;
     }

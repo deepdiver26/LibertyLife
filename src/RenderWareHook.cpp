@@ -614,7 +614,7 @@ namespace {
                         std::isfinite(px) && std::isfinite(py) && std::isfinite(vx) && std::isfinite(vy)) {
                         float dxCam = px - g_cachedCamX, dyCam = py - g_cachedCamY;
                         float speedSq = vx * vx + vy * vy;
-                        if ((dxCam * dxCam + dyCam * dyCam) <= 3600.0f && speedSq >= 0.0001f && speedSq <= 4.0f) {
+                        if ((dxCam * dxCam + dyCam * dyCam) <= 13225.0f && speedSq >= 0.0001f && speedSq <= 4.0f) {
                             // Weather hurry-up speed boost during rain
                             if (g_weatherWalkMult > 1.05f && speedSq < 0.09f) {
                                 vx *= g_weatherWalkMult;
@@ -1202,36 +1202,24 @@ namespace {
                 if (SafeReadMemory(pedBase + CPED_OFFSET_POS, px) &&
                     SafeReadMemory(pedBase + CPED_OFFSET_POS + 4, py) &&
                     SafeReadMemory(pedBase + CPED_OFFSET_POS + 8, pz)) {
+                    bool pushObj = false;
                     if (LibertyLifeCore::Instance().GetCityEvents().IsInNightlifeClusterZone(px, py, island, phase)) {
                         objType = 1; // OBJECTIVE_WAIT_ON_FOOT: loiter/cluster outside clubs & diners
                         dest = Vec3{ px, py, pz };
+                        pushObj = true;
                     } else if (!LibertyLifeCore::Instance().GetDistricts().IsPointInCrosswalkGate(px, py, pz)) {
-                        // Submit candidate path X (ped -> dest) to FootpathDB; reject mid-block jaywalks and reroute via safe footpath / traffic-light crossing
+                        // Only issue GOTO_AREA_ON_FOOT if FootpathDB verifies a safe same-sidewalk step (no straight-line fallback across roads!)
                         float stepX = 0.0f, stepY = 0.0f, stepZ = 0.0f;
                         auto& fpdb = LibertyLifeCore::Instance().GetFootpathDB();
                         if (fpdb.IsBuilt() && fpdb.ResolveSafeDestinationStep(px, py, dest.x, dest.y, stepX, stepY, stepZ)) {
                             dest = Vec3{ stepX, stepY, stepZ };
-                        } else {
-                            float dx = dest.x - px, dy = dest.y - py;
-                            float lenSq = dx * dx + dy * dy;
-                            if (lenSq > 1.0f) {
-                                float invLen = 1.0f / std::sqrt(lenSq);
-                                Vec3 probe{ px + dx * invLen * 18.0f, py + dy * invLen * 18.0f, pz };
-                                void* thePaths = reinterpret_cast<void*>(g_isVersion11 ? GTA3Engine::ADDR_THE_PATHS_V11 : GTA3Engine::ADDR_THE_PATHS_V10);
-                                auto findNode = reinterpret_cast<FindNodeClosestFn>(GTA3Engine::ADDR_FIND_NODE_CLOSEST);
-                                int swIdx = findNode(thePaths, probe, 1, 30.0f, false, false);
-                                if (swIdx >= 0 && swIdx < 4930) {
-                                    uintptr_t swAddr = reinterpret_cast<uintptr_t>(thePaths) + static_cast<uintptr_t>(swIdx) * 0x20u;
-                                    float nx = 0.0f, ny = 0.0f, nz = 0.0f;
-                                    if (SafeReadMemory(swAddr, nx) && SafeReadMemory(swAddr + 4, ny) && SafeReadMemory(swAddr + 8, nz)) {
-                                        dest = Vec3{ nx, ny, nz };
-                                    }
-                                }
-                            }
+                            pushObj = true;
                         }
                     }
+                    if (pushObj) {
+                        g_pendingObjectives.push_back({ pSpawnedPed, objType, dest });
+                    }
                 }
-                g_pendingObjectives.push_back({ pSpawnedPed, objType, dest });
             }
         }
 

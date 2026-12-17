@@ -397,7 +397,7 @@ bool FootpathDB::ResolveSafeDestinationStep(
     float destX, float destY,
     float& outStepX, float& outStepY, float& outStepZ)
 {
-    int32_t startId = FindNearestNode(startX, startY, 60.0f);
+    int32_t startId = FindNearestNode(startX, startY, 20.0f);
     int32_t goalId  = FindNearestNode(destX, destY, 120.0f);
     if (startId < 0 || goalId < 0) return false;
 
@@ -409,6 +409,10 @@ bool FootpathDB::ResolveSafeDestinationStep(
     }
 
     int32_t stepId = (safePath.size() >= 2) ? safePath[1] : safePath[0];
+    // Never issue a straight-line GOTO_AREA_ON_FOOT step across a road/crosswalk from off-node
+    if (stepId != startId && GetLinkType(startId, stepId) != LINK_SIDEWALK) {
+        return false;
+    }
     const FootpathNode* stepNode = GetNode(stepId);
     if (!stepNode) return false;
 
