@@ -674,11 +674,11 @@ bool SpatialDistrictManager::ProjectCurbSafeVelocity(
         outVelX = velX - velTowardRoad * nx;
         outVelY = velY - velTowardRoad * ny;
 
-        // If already closer to the road than the sidewalk, add gentle inward curb nudge
+        // If already closer to the road than the sidewalk, apply strong inward curb pull back to sidewalk
         if (distRoadSq < distSidewalkSq && distSidewalkSq > 0.001f) {
             const float invS = 1.0f / std::sqrt(distSidewalkSq);
-            outVelX += (dxS * invS) * 0.03f;
-            outVelY += (dyS * invS) * 0.03f;
+            outVelX += (dxS * invS) * 0.08f;
+            outVelY += (dyS * invS) * 0.08f;
         }
         return true;
     }

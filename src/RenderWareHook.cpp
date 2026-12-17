@@ -878,7 +878,32 @@ namespace {
         // 65% Working Class get steered to their scheduled destination hub (deferred to next frame to skip car drivers)
         if (pSpawnedPed != nullptr && isAmbientCiv && (seq % 100) < 65) {
             if (g_pendingObjectives.size() < 256) {
-                g_pendingObjectives.push_back({ pSpawnedPed, ResolveScheduledDestination(island, phase, seq) });
+                Vec3 dest = ResolveScheduledDestination(island, phase, seq);
+                float px = 0.0f, py = 0.0f, pz = 0.0f;
+                uintptr_t pedBase = reinterpret_cast<uintptr_t>(pSpawnedPed);
+                // Prevent mid-block road crossings: snap objective to a same-side sidewalk node unless at a crosswalk
+                if (SafeReadMemory(pedBase + CPED_OFFSET_POS, px) &&
+                    SafeReadMemory(pedBase + CPED_OFFSET_POS + 4, py) &&
+                    SafeReadMemory(pedBase + CPED_OFFSET_POS + 8, pz) &&
+                    !LibertyLifeCore::Instance().GetDistricts().IsPointInCrosswalkGate(px, py, pz)) {
+                    float dx = dest.x - px, dy = dest.y - py;
+                    float lenSq = dx * dx + dy * dy;
+                    if (lenSq > 1.0f) {
+                        float invLen = 1.0f / std::sqrt(lenSq);
+                        Vec3 probe{ px + dx * invLen * 18.0f, py + dy * invLen * 18.0f, pz };
+                        void* thePaths = reinterpret_cast<void*>(g_isVersion11 ? GTA3Engine::ADDR_THE_PATHS_V11 : GTA3Engine::ADDR_THE_PATHS_V10);
+                        auto findNode = reinterpret_cast<FindNodeClosestFn>(GTA3Engine::ADDR_FIND_NODE_CLOSEST);
+                        int swIdx = findNode(thePaths, probe, 1, 30.0f, false, false);
+                        if (swIdx >= 0 && swIdx < 4930) {
+                            uintptr_t swAddr = reinterpret_cast<uintptr_t>(thePaths) + static_cast<uintptr_t>(swIdx) * 0x20u;
+                            float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+                            if (SafeReadMemory(swAddr, nx) && SafeReadMemory(swAddr + 4, ny) && SafeReadMemory(swAddr + 8, nz)) {
+                                dest = Vec3{ nx, ny, nz };
+                            }
+                        }
+                    }
+                }
+                g_pendingObjectives.push_back({ pSpawnedPed, dest });
             }
         }
 
