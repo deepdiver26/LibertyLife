@@ -35,6 +35,7 @@ struct FootpathDBStats {
     uint64_t pathsValidated = 0;
     uint64_t pathsRejected = 0;
     uint64_t pathsRerouted = 0;
+    size_t liveJaywalkLinksPurged = 0;
 };
 
 class FootpathDB {
@@ -58,6 +59,9 @@ public:
 
     // Extracts the real GTA III footpath network straight from CPathFind ThePaths
     bool BuildFromMemory(uintptr_t thePathsAddr);
+
+    // Removes mid-block jaywalk edges (CrossesRoad && !TrafficLight) from live ThePaths so native wanderers never cross mid-block
+    size_t PurgeLiveJaywalkLinks(uintptr_t thePathsAddr);
 
     // Submits a candidate path X; rejects & reroutes over sidewalk + traffic-light crossings if any link jaywalks
     bool ValidateAndReroutePath(

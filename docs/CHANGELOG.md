@@ -20,6 +20,7 @@
 - **`BUG-013`:** Wrapped `FootpathDB::SafeReadPathMem` in `OverDriveVEH::ScopedMemoryProbe`.
 - **`BUG-014`:** Hardened `Hooked_RemovePed` `Radius360` to skip faded-out peds (`+0x15A & 0x80`), verify `ms_pPedPool` bounds/`0x5F0` alignment, and cache occupied slot counts once per frame.
 - **`BUG-015`:** Rebalanced `ApplyDynamicPopulationCap` (`+25` headroom, `MaxPeds` up to `125`, `PedDens = scaledLoad / 20.0f` clamped `[0.8, 6.0]`) and added the 11 missing street corridors so driving across Staunton/Portland/Shoreside never drops to `35`.
+- **`BUG-017`:** Added `FootpathDB::PurgeLiveJaywalkLinks` to strip mid-block jaywalk edges directly from live `ThePaths` memory (`0x008F690C`) while preserving all 402 traffic-light crossings; widened `ProjectCurbSafeVelocity` to `18m` (`30m` node search) for 4-lane boulevards and blocked non-crosswalk `SetEvasiveDive`/`SetEvasiveStep` within `20m`.
 
 ---
 

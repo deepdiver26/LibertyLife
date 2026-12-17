@@ -25,6 +25,22 @@ namespace {
         return SafeReadPathMemRaw(addr, outVal);
     }
 
+    template <typename T>
+    bool SafeWritePathMemRaw(uintptr_t addr, T val) {
+        __try {
+            *reinterpret_cast<volatile T*>(addr) = val;
+            return true;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return false;
+        }
+    }
+
+    template <typename T>
+    bool SafeWritePathMem(uintptr_t addr, T val) {
+        OverDriveVEH::ScopedMemoryProbe probe;
+        return SafeWritePathMemRaw(addr, val);
+    }
+
     IslandID ClassifyIsland2D(float x, float y) {
         (void)y;
         if (x >= 550.0f) return ISLAND_PORTLAND;
@@ -163,6 +179,71 @@ bool FootpathDB::BuildFromMemory(uintptr_t thePathsAddr) {
 
     m_stats.totalFootpathNodes = m_nodes.size();
     return !m_nodes.empty();
+}
+
+size_t FootpathDB::PurgeLiveJaywalkLinks(uintptr_t thePathsAddr) {
+    if (thePathsAddr == 0 || m_nodes.empty()) return 0;
+
+    int32_t numNodes = 0;
+    int32_t numCarNodes = 0;
+    if (!SafeReadPathMem(thePathsAddr + OFF_NUM_NODES, numNodes) ||
+        !SafeReadPathMem(thePathsAddr + OFF_NUM_CAR_NODES, numCarNodes) ||
+        numNodes <= numCarNodes || numNodes > 8192 || numCarNodes < 0) {
+        return 0;
+    }
+
+    size_t purged = 0;
+    for (const auto& node : m_nodes) {
+        uintptr_t nAddr = thePathsAddr + static_cast<uintptr_t>(node.nodeId) * PATH_NODE_STRIDE;
+        int16_t firstLink = -1;
+        int8_t numLinks = 0;
+        if (!SafeReadPathMem(nAddr + 0x18, firstLink) ||
+            !SafeReadPathMem(nAddr + 0x1A, numLinks) ||
+            firstLink < 0 || numLinks <= 1 || numLinks > 16) {
+            continue;
+        }
+
+        int8_t keepCount = 0;
+        int16_t keptTargets[16] = {};
+        uint8_t keptFlags[16] = {};
+        bool changed = false;
+
+        for (int8_t k = 0; k < numLinks; ++k) {
+            int32_t linkIdx = static_cast<int32_t>(firstLink) + k;
+            if (linkIdx < 0 || linkIdx >= 10260) continue;
+
+            int16_t targetId = -1;
+            uint8_t connFlags = 0;
+            if (!SafeReadPathMem(thePathsAddr + OFF_CONNECTED_NODES + static_cast<uintptr_t>(linkIdx) * 2, targetId) ||
+                !SafeReadPathMem(thePathsAddr + OFF_CONNECTION_FLAGS + static_cast<uintptr_t>(linkIdx), connFlags)) {
+                continue;
+            }
+
+            const bool crossesRoad = (connFlags & CONN_FLAG_CROSSES_ROAD) != 0;
+            const bool hasLight    = (connFlags & CONN_FLAG_TRAFFIC_LIGHT) != 0;
+            if (crossesRoad && !hasLight && targetId >= numCarNodes && targetId < numNodes) {
+                changed = true;
+                ++purged;
+                continue; // Strip mid-block jaywalk edge from live ThePaths!
+            }
+            keptTargets[keepCount] = targetId;
+            keptFlags[keepCount]   = connFlags;
+            ++keepCount;
+        }
+
+        // Keep at least 1 edge if all edges were jaywalks to avoid stranding a node completely
+        if (changed && keepCount >= 1) {
+            for (int8_t k = 0; k < keepCount; ++k) {
+                int32_t linkIdx = static_cast<int32_t>(firstLink) + k;
+                SafeWritePathMem(thePathsAddr + OFF_CONNECTED_NODES + static_cast<uintptr_t>(linkIdx) * 2, keptTargets[k]);
+                SafeWritePathMem(thePathsAddr + OFF_CONNECTION_FLAGS + static_cast<uintptr_t>(linkIdx), keptFlags[k]);
+            }
+            SafeWritePathMem(nAddr + 0x1A, keepCount);
+        }
+    }
+
+    m_stats.liveJaywalkLinksPurged = purged;
+    return purged;
 }
 
 const FootpathNode* FootpathDB::GetNode(int32_t nodeId) const {

@@ -522,24 +522,17 @@ namespace {
             return false;
         }
         float roadX = 0.0f, roadY = 0.0f, swX = 0.0f, swY = 0.0f;
-        if (!TryGetNearestRoadAndSidewalkXY(px, py, pz, 25.0f, roadX, roadY, swX, swY)) {
+        if (!TryGetNearestRoadAndSidewalkXY(px, py, pz, 30.0f, roadX, roadY, swX, swY)) {
             return false;
         }
         float dxR = roadX - px, dyR = roadY - py;
         float dxS = swX - px, dyS = swY - py;
         float distRoadSq = dxR * dxR + dyR * dyR;
         float distSwSq   = dxS * dxS + dyS * dyS;
+        (void)reason;
 
-        bool threatOnSidewalkSide = false;
-        float rx = 0.0f, ry = 0.0f;
-        if (reason != nullptr &&
-            SafeReadMemory(reinterpret_cast<uintptr_t>(reason) + CPED_OFFSET_POS, rx) &&
-            SafeReadMemory(reinterpret_cast<uintptr_t>(reason) + CPED_OFFSET_POS + 4, ry)) {
-            float awayX = px - rx, awayY = py - ry;
-            threatOnSidewalkSide = (awayX * dxR + awayY * dyR) > 0.0f;
-        }
-
-        if (distRoadSq < 144.0f && (distSwSq <= distRoadSq || threatOnSidewalkSide)) {
+        // Unconditionally block panic-dives/sidesteps for non-crosswalk ambient peds within 20m of road center
+        if (distRoadSq < 400.0f) {
             float len = std::sqrt(distSwSq);
             if (len > 0.05f) {
                 SafeWriteData(base + CPED_OFFSET_MOVESPEED,     (dxS / len) * 0.04f);
@@ -643,7 +636,7 @@ namespace {
                                         haveNodes = true;
                                     }
                                 }
-                                if (!haveNodes && TryGetNearestRoadAndSidewalkXY(px, py, pz, 20.0f, roadX, roadY, swX, swY)) {
+                                if (!haveNodes && TryGetNearestRoadAndSidewalkXY(px, py, pz, 30.0f, roadX, roadY, swX, swY)) {
                                     entry = { addr, px, py, roadX, roadY, swX, swY, true };
                                     haveNodes = true;
                                 }
@@ -940,8 +933,10 @@ namespace {
                 // Materialize FootpathDB directly from GTA III's live ThePaths graph once after LoadGame settles
                 if (!g_footpathDBBuilt && g_mainThreadTicks >= 3) {
                     auto& core = LibertyLifeCore::Instance();
-                    if (core.GetFootpathDB().BuildFromMemory(reinterpret_cast<uintptr_t>(thePaths))) {
+                    uintptr_t pathsPtr = reinterpret_cast<uintptr_t>(thePaths);
+                    if (core.GetFootpathDB().BuildFromMemory(pathsPtr)) {
                         g_footpathDBBuilt = true;
+                        core.GetFootpathDB().PurgeLiveJaywalkLinks(pathsPtr);
                         char modBuf[MAX_PATH] = {};
                         if (GetModuleFileNameA(nullptr, modBuf, MAX_PATH)) {
                             std::string exePath(modBuf);
@@ -1617,6 +1612,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << " | Sidewalk=" << m_footpathDB.GetStats().sidewalkLinks
                            << " | LightCross=" << m_footpathDB.GetStats().lightCrossLinks
                            << " | BlockedJaywalk=" << m_footpathDB.GetStats().blockedJaywalkLinks
+                           << " | PurgedLive=" << m_footpathDB.GetStats().liveJaywalkLinksPurged
                            << " | Validated=" << m_footpathDB.GetStats().pathsValidated
                            << " | Rejected=" << m_footpathDB.GetStats().pathsRejected
                            << " | Rerouted=" << m_footpathDB.GetStats().pathsRerouted << "\n"
