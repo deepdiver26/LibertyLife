@@ -231,8 +231,10 @@ namespace {
     std::vector<GhostPedestrian16> g_pendingGhostSpawns;
     std::mutex g_ghostSpawnMutex;
     constexpr uintptr_t CPED_OFFSET_POS        = 0x34;  // CPlaceable::m_matrix.pos
+    constexpr uintptr_t CPED_OFFSET_MODEL_IDX  = 0x5C;  // CEntity::m_nModelIndex (int16)
     constexpr uintptr_t CPED_OFFSET_MOVESPEED  = 0x78;  // CPhysical::m_vecMoveSpeed
     constexpr uintptr_t CPED_OFFSET_FLAGS_15A  = 0x15A; // CEntity flags byte (bit 7 = 0x80 fade-out removal)
+    constexpr uintptr_t CPED_OFFSET_OBJECTIVE  = 0x168; // CPed::m_nObjective (int32)
     constexpr uintptr_t CPED_OFFSET_PED_STATE  = 0x224; // CPed::m_nPedState (0x30=DIE, 0x31=DEAD)
     constexpr uintptr_t CPED_OFFSET_IN_VEHICLE = 0x314; // CPed::m_bInVehicle
     constexpr uintptr_t CPED_OFFSET_PED_TYPE   = 0x32C; // CPed::m_ePedType
@@ -824,6 +826,88 @@ namespace {
         return false;
     }
 
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+    // Live 3D Ped Brain & Despawn Tracer (DevBuild only, capped at 10 MB)
+    struct BrainTraceLog {
+        std::ofstream file;
+        size_t bytesWritten = 0;
+        bool initialized = false;
+        void Append(const std::string& line) {
+            constexpr size_t MAX_TRACE_BYTES = 10ULL * 1024ULL * 1024ULL;
+            if (bytesWritten >= MAX_TRACE_BYTES) return;
+            if (!initialized) {
+                initialized = true;
+                char modBuf[MAX_PATH] = {};
+                std::string dir;
+                if (GetModuleFileNameA(nullptr, modBuf, MAX_PATH)) {
+                    std::string s(modBuf);
+                    size_t sl = s.find_last_of("\\/");
+                    if (sl != std::string::npos) dir = s.substr(0, sl + 1);
+                }
+                file.open(dir + "LibertyLife_PedBrainTrace.log", std::ios::trunc);
+                if (file.is_open()) {
+                    const char* hdr = "=== LIBERTYLIFE 3D PED BRAIN & DESPAWN TRACE ===\n";
+                    file << hdr;
+                    bytesWritten += std::strlen(hdr);
+                }
+            }
+            if (file.is_open()) {
+                file << line << "\n";
+                bytesWritten += line.size() + 1;
+                file.flush();
+            }
+        }
+    };
+    BrainTraceLog g_brainTrace;
+
+    void SampleLivePedBrains(float camX, float camY) {
+        uintptr_t poolPtrAddr = g_isVersion11 ? GTA3Engine::ADDR_PED_POOL_V11 : GTA3Engine::ADDR_PED_POOL_V10;
+        uintptr_t poolPtr = 0;
+        if (!SafeReadMemory(poolPtrAddr, poolPtr) || poolPtr == 0) return;
+        uintptr_t objectsBase = 0, byteMapBase = 0;
+        int32_t poolSize = 0;
+        if (!SafeReadMemory(poolPtr + 0x0, objectsBase) || objectsBase == 0 ||
+            !SafeReadMemory(poolPtr + 0x4, byteMapBase) || byteMapBase == 0 ||
+            !SafeReadMemory(poolPtr + 0x8, poolSize) || poolSize <= 0 || poolSize > 512) {
+            return;
+        }
+        std::ostringstream oss;
+        oss << "[BRAIN_TICK @" << std::fixed << std::setprecision(1) << camX << "," << camY
+            << " occ=" << g_cachedOccupiedPedSlots << "]";
+        int sampled = 0;
+        for (int32_t i = 1; i < poolSize && sampled < 8; ++i) {
+            uint8_t flags = 0x80;
+            if (!SafeReadMemory(byteMapBase + static_cast<uintptr_t>(i), flags) || (flags & 0x80) != 0) continue;
+            uintptr_t ped = objectsBase + static_cast<uintptr_t>(i) * CPED_STRIDE;
+            uint8_t inVeh = 1, f15a = 0;
+            int32_t pType = -1, pState = -1, obj = -1;
+            int16_t mId = -1;
+            float px = 0.0f, py = 0.0f, pz = 0.0f, vx = 0.0f, vy = 0.0f;
+            if (!SafeReadMemory(ped + CPED_OFFSET_IN_VEHICLE, inVeh) || inVeh != 0) continue;
+            if (!SafeReadMemory(ped + CPED_OFFSET_PED_TYPE, pType) || !IsCurbSafePedType(pType)) continue;
+            SafeReadMemory(ped + CPED_OFFSET_MODEL_IDX, mId);
+            SafeReadMemory(ped + CPED_OFFSET_PED_STATE, pState);
+            SafeReadMemory(ped + CPED_OFFSET_OBJECTIVE, obj);
+            SafeReadMemory(ped + CPED_OFFSET_FLAGS_15A, f15a);
+            SafeReadMemory(ped + CPED_OFFSET_POS, px);
+            SafeReadMemory(ped + CPED_OFFSET_POS + 4, py);
+            SafeReadMemory(ped + CPED_OFFSET_POS + 8, pz);
+            SafeReadMemory(ped + CPED_OFFSET_MOVESPEED, vx);
+            SafeReadMemory(ped + CPED_OFFSET_MOVESPEED + 4, vy);
+            float dist = std::sqrt((px - camX) * (px - camX) + (py - camY) * (py - camY));
+            float spd  = std::sqrt(vx * vx + vy * vy);
+            oss << "\n  slot=" << i << " ptr=0x" << std::hex << ped << std::dec
+                << " mdl=" << mId << " type=" << pType
+                << " state=" << pState << " obj=" << obj
+                << " f15a=0x" << std::hex << static_cast<int>(f15a) << std::dec
+                << " dist=" << dist << " pos=(" << px << "," << py << "," << pz << ")"
+                << " spd=" << spd;
+            ++sampled;
+        }
+        g_brainTrace.Append(oss.str());
+    }
+#endif
+
     uint32_t CountOccupiedPedPoolSlots();
 
     void RefreshPedPoolBounds() {
@@ -942,6 +1026,9 @@ namespace {
                 EvaluateLivePedWhiskers(camX, camY);
                 SyncLive3DBuses(camX, camY);
 #ifndef LIBERTYLIFE_NO_TELEMETRY
+                if ((g_mainThreadTicks % 5) == 0) {
+                    SampleLivePedBrains(camX, camY);
+                }
                 CheckModelInfo1Integrity("AFTER_WHISKERS_BUSES");
 #endif
 
@@ -1016,8 +1103,17 @@ namespace {
                                 }
                                 if (IsModelLoadedInStreaming(modelId)) {
                                     float coors[3] = { sx, sy, groundZ + 1.05f };
-                                    if (Hooked_AddPed(pedType, modelId, coors) != nullptr) {
+                                    void* pNew = Hooked_AddPed(pedType, modelId, coors);
+                                    if (pNew != nullptr) {
                                         g_reconstituted3DSpawned++;
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+                                        std::ostringstream soss;
+                                        soss << "[SPAWN_3D] ptr=0x" << std::hex << reinterpret_cast<uintptr_t>(pNew) << std::dec
+                                             << " mdl=" << modelId << " type=" << pedType
+                                             << " swNode=" << swNode
+                                             << " pos=(" << std::fixed << std::setprecision(1) << sx << "," << sy << "," << (groundZ + 1.05f) << ")";
+                                        g_brainTrace.Append(soss.str());
+#endif
                                     }
                                 }
                             }
@@ -1330,8 +1426,54 @@ namespace {
                         g_behindCamRetained++;
                         return; // Keep alive behind camera inside 360° 115m bubble!
                     }
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+                    static uint32_t s_despawnLogCount = 0;
+                    if ((++s_despawnLogCount % 5) == 1) {
+                        std::ostringstream doss;
+                        doss << "[DESPAWN_RELEASE] ret=0x4F4426 ptr=0x" << std::hex << base << std::dec
+                             << " dist=" << std::fixed << std::setprecision(1)
+                             << std::sqrt((px - g_cachedCamX) * (px - g_cachedCamX) + (py - g_cachedCamY) * (py - g_cachedCamY))
+                             << " occ=" << g_cachedOccupiedPedSlots
+                             << " f15a=0x" << std::hex << static_cast<int>(flags15A) << std::dec
+                             << " state=" << pedState;
+                        g_brainTrace.Append(doss.str());
+                    }
+#endif
+                }
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+                else if (inPoolBounds && SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) && IsCurbSafePedType(pedType)) {
+                    static uint32_t s_skipLogCount = 0;
+                    if ((++s_skipLogCount % 5) == 1) {
+                        SafeReadMemory(base + CPED_OFFSET_FLAGS_15A, flags15A);
+                        SafeReadMemory(base + CPED_OFFSET_PED_STATE, pedState);
+                        SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVehicle);
+                        std::ostringstream doss;
+                        doss << "[DESPAWN_FADE_OR_DEAD] ret=0x4F4426 ptr=0x" << std::hex << base << std::dec
+                             << " inVeh=" << static_cast<int>(inVehicle)
+                             << " f15a=0x" << std::hex << static_cast<int>(flags15A) << std::dec
+                             << " state=" << pedState << " occ=" << g_cachedOccupiedPedSlots;
+                        g_brainTrace.Append(doss.str());
+                    }
+                }
+#endif
+            }
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+            else {
+                uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
+                int32_t pedType = -1;
+                uint8_t inVeh = 1;
+                if (SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) && IsCurbSafePedType(pedType) &&
+                    SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVeh) && inVeh == 0) {
+                    static uint32_t s_otherLog = 0;
+                    if ((++s_otherLog % 5) == 1) {
+                        std::ostringstream doss;
+                        doss << "[DESPAWN_OTHER_CALLER] ret=0x" << std::hex << reinterpret_cast<uintptr_t>(_ReturnAddress())
+                             << " ptr=0x" << base << std::dec << " occ=" << g_cachedOccupiedPedSlots;
+                        g_brainTrace.Append(doss.str());
+                    }
                 }
             }
+#endif
             for (size_t i = 0; i < g_pendingObjectives.size();) {
                 if (g_pendingObjectives[i].pPed == pPed) {
                     g_pendingObjectives[i] = g_pendingObjectives.back();
