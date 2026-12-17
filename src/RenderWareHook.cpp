@@ -614,16 +614,6 @@ namespace {
                     SafeWriteData(ped + CPED_OFFSET_MOVESPEED + 4, outVy);
                     g_curbClampsApplied++;
                 }
-                // Direct position nudge back toward sidewalk if ped already stepped past curb onto roadbed
-                float dxR = roadX - px, dyR = roadY - py;
-                float dxS = swX - px, dyS = swY - py;
-                float dRoadSq = dxR * dxR + dyR * dyR;
-                float dSwSq   = dxS * dxS + dyS * dyS;
-                if (dRoadSq < dSwSq && dRoadSq < 144.0f && dSwSq > 0.01f) {
-                    float invS = 1.0f / std::sqrt(dSwSq);
-                    SafeWriteData(ped + CPED_OFFSET_POS,     px + dxS * invS * 0.10f);
-                    SafeWriteData(ped + CPED_OFFSET_POS + 4, py + dyS * invS * 0.10f);
-                }
             }
         }
     }
@@ -656,6 +646,17 @@ namespace {
     void InstallVehicleGuardHook();
 
     void __cdecl Hooked_GameProcess() {
+        // Pre-physics curb-safe velocity clamp so m_vecMoveSpeed is overridden before CGame::Process integrates positions
+        if (g_mainThreadTicks >= 2) {
+            float frameCamX = 0.0f, frameCamY = 0.0f;
+            if (SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, frameCamX) &&
+                SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, frameCamY) &&
+                (frameCamX != 0.0f || frameCamY != 0.0f)) {
+                g_mainStage = "CURB_POOL_PRE";
+                EnforceCurbSafePedPool(frameCamX, frameCamY, false);
+            }
+        }
+
         g_mainStage = "ORIG_GAME_PROCESS";
         if (g_origGameProcess) {
             g_origGameProcess();
