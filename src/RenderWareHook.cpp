@@ -454,6 +454,10 @@ namespace {
                SafeReadMemory(swAddr, swX) && SafeReadMemory(swAddr + 4, swY);
     }
 
+    bool IsCurbSafePedType(int32_t pedType) {
+        return pedType >= 4 && pedType <= 15 && pedType != 6; // Civilians (4-5) & gangs (7-15), exclude cops (6)
+    }
+
     bool TryShouldBlockEvasiveManeuver(void* pPed, void* reason) {
         if (!pPed) return false;
         uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
@@ -462,7 +466,7 @@ namespace {
         float px = 0.0f, py = 0.0f, pz = 0.0f;
 
         if (!SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVehicle) || inVehicle != 0 ||
-            !SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) || pedType < 4 || pedType > 15 ||
+            !SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) || !IsCurbSafePedType(pedType) ||
             !SafeReadMemory(base + CPED_OFFSET_POS, px) ||
             !SafeReadMemory(base + CPED_OFFSET_POS + 4, py) ||
             !SafeReadMemory(base + CPED_OFFSET_POS + 8, pz)) {
@@ -561,7 +565,7 @@ namespace {
                 uint8_t inVehicle = 1;
                 int32_t pedType = -1;
                 if (SafeReadMemory(addr + CPED_OFFSET_IN_VEHICLE, inVehicle) && inVehicle == 0 &&
-                    SafeReadMemory(addr + CPED_OFFSET_PED_TYPE, pedType) && pedType >= 4 && pedType <= 15) {
+                    SafeReadMemory(addr + CPED_OFFSET_PED_TYPE, pedType) && IsCurbSafePedType(pedType)) {
                     float px = 0.0f, py = 0.0f, pz = 0.0f;
                     float vx = 0.0f, vy = 0.0f;
                     if (SafeReadMemory(addr + CPED_OFFSET_POS, px) &&
@@ -671,8 +675,8 @@ namespace {
 
     bool FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY, float& outSteerX, float& outSteerY);
 
-    // Curb-Safe Road Block Zone enforcement for active on-foot ambient peds (with 1.0m spatial cache)
-    void EnforceCurbSafePedPool(float camX, float camY, bool fireWhiskers) {
+    // Fires +-30 deg LOS whiskers on up to 4 walking peds within 60m at 10 Hz (curb clamp runs in Hooked_ApplyMoveSpeed)
+    void EvaluateLivePedWhiskers(float camX, float camY) {
         uintptr_t poolPtrAddr = g_isVersion11 ? GTA3Engine::ADDR_PED_POOL_V11 : GTA3Engine::ADDR_PED_POOL_V10;
         uintptr_t poolPtr = 0;
         if (!SafeReadMemory(poolPtrAddr, poolPtr) || poolPtr == 0) return;
@@ -686,18 +690,8 @@ namespace {
             return;
         }
 
-        struct CurbNodeCacheEntry {
-            uintptr_t ped = 0;
-            float px = 0.0f, py = 0.0f;
-            float roadX = 0.0f, roadY = 0.0f, swX = 0.0f, swY = 0.0f;
-            bool valid = false;
-        };
-        static CurbNodeCacheEntry s_curbCache[64] = {};
-
-        const auto& districts = LibertyLifeCore::Instance().GetDistricts();
         uint32_t whiskerProbesThisTick = 0;
-
-        for (int32_t i = 0; i < poolSize; ++i) {
+        for (int32_t i = 0; i < poolSize && whiskerProbesThisTick < 4; ++i) {
             uint8_t flags = 0x80;
             if (!SafeReadMemory(byteMapBase + static_cast<uintptr_t>(i), flags) || (flags & 0x80) != 0) {
                 continue;
@@ -706,7 +700,7 @@ namespace {
             uint8_t inVehicle = 1;
             int32_t pedType = -1;
             if (!SafeReadMemory(ped + CPED_OFFSET_IN_VEHICLE, inVehicle) || inVehicle != 0) continue;
-            if (!SafeReadMemory(ped + CPED_OFFSET_PED_TYPE, pedType) || (pedType < 4 || pedType > 15)) continue;
+            if (!SafeReadMemory(ped + CPED_OFFSET_PED_TYPE, pedType) || !IsCurbSafePedType(pedType)) continue;
 
             float px = 0.0f, py = 0.0f, pz = 0.0f;
             if (!SafeReadMemory(ped + CPED_OFFSET_POS, px) ||
@@ -720,7 +714,7 @@ namespace {
                 continue;
             }
             float dxCam = px - camX, dyCam = py - camY;
-            if ((dxCam * dxCam + dyCam * dyCam) > 3600.0f) continue; // Only within 60m
+            if ((dxCam * dxCam + dyCam * dyCam) > 3600.0f) continue;
 
             float vx = 0.0f, vy = 0.0f;
             if (!SafeReadMemory(ped + CPED_OFFSET_MOVESPEED, vx) ||
@@ -729,54 +723,17 @@ namespace {
             }
             if (!std::isfinite(vx) || !std::isfinite(vy)) continue;
             float speedSq = vx * vx + vy * vy;
-            if (speedSq < 0.0001f || speedSq > 4.0f) continue; // Skip stationary or uninitialized/extreme velocities
+            if (speedSq < 0.0001f || speedSq > 4.0f) continue;
 
-            // Fire real +-30 deg LOS whiskers from actual walking 3D pedestrians & steer away from obstacles (10 Hz)
-            if (fireWhiskers && whiskerProbesThisTick < 4) {
-                g_mainStage = "CURB_WHISKER";
-                float spd = std::sqrt(speedSq);
-                float invSpd = 1.0f / spd;
-                float steerX = 0.0f, steerY = 0.0f;
-                if (FireMainThreadWhiskers(Vec3{ px, py, pz }, vx * invSpd, vy * invSpd, steerX, steerY)) {
-                    vx = steerX * spd;
-                    vy = steerY * spd;
-                    SafeWriteData(ped + CPED_OFFSET_MOVESPEED, vx);
-                    SafeWriteData(ped + CPED_OFFSET_MOVESPEED + 4, vy);
-                }
-                whiskerProbesThisTick++;
+            g_mainStage = "CURB_WHISKER";
+            float spd = std::sqrt(speedSq);
+            float invSpd = 1.0f / spd;
+            float steerX = 0.0f, steerY = 0.0f;
+            if (FireMainThreadWhiskers(Vec3{ px, py, pz }, vx * invSpd, vy * invSpd, steerX, steerY)) {
+                SafeWriteData(ped + CPED_OFFSET_MOVESPEED,     steerX * spd);
+                SafeWriteData(ped + CPED_OFFSET_MOVESPEED + 4, steerY * spd);
             }
-
-            if (districts.IsPointInCrosswalkGate(px, py, pz)) continue;
-
-            // Reuse cached road/sidewalk nodes if ped hasn't moved > 1.0m
-            CurbNodeCacheEntry& entry = s_curbCache[static_cast<size_t>(i) % 64];
-            float roadX = 0.0f, roadY = 0.0f, swX = 0.0f, swY = 0.0f;
-            bool haveNodes = false;
-            if (entry.valid && entry.ped == ped) {
-                float mdx = px - entry.px, mdy = py - entry.py;
-                if ((mdx * mdx + mdy * mdy) < 1.0f) {
-                    roadX = entry.roadX; roadY = entry.roadY;
-                    swX = entry.swX; swY = entry.swY;
-                    haveNodes = true;
-                }
-            }
-            if (!haveNodes) {
-                g_mainStage = "CURB_NODES";
-                if (TryGetNearestRoadAndSidewalkXY(px, py, pz, 20.0f, roadX, roadY, swX, swY)) {
-                    entry = { ped, px, py, roadX, roadY, swX, swY, true };
-                    haveNodes = true;
-                }
-            }
-
-            if (haveNodes) {
-                float outVx = vx, outVy = vy;
-                if (SpatialDistrictManager::ProjectCurbSafeVelocity(
-                        px, py, vx, vy, roadX, roadY, swX, swY, false, outVx, outVy)) {
-                    SafeWriteData(ped + CPED_OFFSET_MOVESPEED, outVx);
-                    SafeWriteData(ped + CPED_OFFSET_MOVESPEED + 4, outVy);
-                    g_curbClampsApplied++;
-                }
-            }
+            whiskerProbesThisTick++;
         }
     }
 
@@ -853,6 +810,7 @@ namespace {
         return used;
     }
 
+    void* __cdecl Hooked_AddPed(int pedType, uint32_t modelIndex, const float* coors);
     void InstallRemovePedHook();
     void InstallAddPedHook();
     void InstallSetEvasiveDiveHook();
@@ -916,12 +874,11 @@ namespace {
                     g_sidewalkSnaps++;
                 }
                 g_mainStage = "CURB_POOL_ENTER";
-                EnforceCurbSafePedPool(camX, camY, true);
+                EvaluateLivePedWhiskers(camX, camY);
                 SyncLive3DBuses(camX, camY);
 
                 // Materialize up to 2 reconstituted 2D->3D ghost peds safely onto sidewalk nodes (if ped pool has headroom)
-                if (g_mainThreadTicks >= 5 && g_addPedHooked && g_origAddPed != nullptr &&
-                    CountOccupiedPedPoolSlots() < 115) {
+                if (g_mainThreadTicks >= 5 && g_addPedHooked && CountOccupiedPedPoolSlots() < 115) {
                     std::vector<GhostPedestrian16> batch;
                     {
                         std::lock_guard<std::mutex> slock(g_ghostSpawnMutex);
@@ -943,7 +900,7 @@ namespace {
                                 int pedType = (modelId == 10) ? 5 : 4;
                                 if (IsModelLoadedInStreaming(modelId)) {
                                     float coors[3] = { sx, sy, sz + 0.5f };
-                                    if (g_origAddPed(pedType, modelId, coors) != nullptr) {
+                                    if (Hooked_AddPed(pedType, modelId, coors) != nullptr) {
                                         g_reconstituted3DSpawned++;
                                     }
                                 }
@@ -953,7 +910,7 @@ namespace {
                 }
                 g_mainStage = "CURB_POOL_EXIT";
 
-                // Render F9 Telemetry HUD in-game only after user presses F9 (never auto-flash on load)
+                // Render F9 Telemetry HUD in-game only after user presses F9 (and not while F10 Debug Menu is open)
                 static bool s_prevHudVisible = TelemetryHUD::Instance().IsVisible();
                 static bool s_userEnabledHud = false;
                 static DWORD s_lastHudPushMs = 0;
@@ -962,7 +919,12 @@ namespace {
                     s_userEnabledHud = hudVisible;
                     s_prevHudVisible = hudVisible;
                 }
-                if (g_mainThreadTicks >= 5 && s_userEnabledHud && hudVisible && (now - s_lastHudPushMs) >= 3000) {
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+                bool f10Open = DebugMenu::Instance().IsVisible();
+#else
+                bool f10Open = false;
+#endif
+                if (!f10Open && g_mainThreadTicks >= 5 && s_userEnabledHud && hudVisible && (now - s_lastHudPushMs) >= 3000) {
                     s_lastHudPushMs = now;
                     std::string hudAscii;
                     {
