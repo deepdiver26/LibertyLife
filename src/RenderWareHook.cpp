@@ -767,10 +767,24 @@ namespace {
             g_mainStage = "CURB_WHISKER";
             float spd = std::sqrt(speedSq);
             float invSpd = 1.0f / spd;
+            float dirX = vx * invSpd;
+            float dirY = vy * invSpd;
             float steerX = 0.0f, steerY = 0.0f;
-            if (FireMainThreadWhiskers(Vec3{ px, py, pz }, vx * invSpd, vy * invSpd, steerX, steerY)) {
-                SafeWriteData(ped + CPED_OFFSET_MOVESPEED,     steerX * spd);
-                SafeWriteData(ped + CPED_OFFSET_MOVESPEED + 4, steerY * spd);
+            if (FireMainThreadWhiskers(Vec3{ px, py, pz }, dirX, dirY, steerX, steerY)) {
+                // BUG-020: Never steer toward the "clear" road side when avoiding a building/lamppost!
+                float roadX = 0.0f, roadY = 0.0f, swX = 0.0f, swY = 0.0f;
+                bool allowSteer = true;
+                if (TryGetNearestRoadAndSidewalkXY(px, py, pz, 35.0f, roadX, roadY, swX, swY)) {
+                    float toRoadX = roadX - swX;
+                    float toRoadY = roadY - swY;
+                    if ((steerX * toRoadX + steerY * toRoadY) > (dirX * toRoadX + dirY * toRoadY)) {
+                        allowSteer = false; // Reject steer that angles outward into the street
+                    }
+                }
+                if (allowSteer) {
+                    SafeWriteData(ped + CPED_OFFSET_MOVESPEED,     steerX * spd);
+                    SafeWriteData(ped + CPED_OFFSET_MOVESPEED + 4, steerY * spd);
+                }
             }
             whiskerProbesThisTick++;
         }

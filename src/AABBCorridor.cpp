@@ -769,9 +769,9 @@ bool SpatialDistrictManager::ProjectCurbSafeVelocity(
     const float dyS = sidewalkY - posY;
     const float distSidewalkSq = dxS * dxS + dyS * dyS;
 
-    // Road nodes sit at the road center (up to 14-18m from curb on 4-lane boulevards); clamp when within 18m of road center
-    // and either off the sidewalk center (>= 1.2m from sidewalk node) or already closer to road.
-    if (distRoadSq > 324.0f || distRoadSq < 0.0001f) {
+    // Road nodes sit at the road center (up to 18-25m from mid-block curbs on 4-lane boulevards); clamp within 25m
+    // when off the sidewalk center (>= 1.2m from sidewalk node) or already closer to road.
+    if (distRoadSq > 625.0f || distRoadSq < 0.0001f) {
         return false;
     }
     if (distSidewalkSq < 1.44f && distRoadSq > distSidewalkSq) {
