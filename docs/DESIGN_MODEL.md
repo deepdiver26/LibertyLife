@@ -1,7 +1,7 @@
 # LibertyLife — City Simulation Design Model (From Scratch)
 
-> **Status:** Phase 1 Core Complete & Live (`v1.0.11`) | Phase 2 & Polish Queued  
-> **Purpose:** Comprehensive, living technical & architectural reference capturing the complete LibertyLife city simulation model, GTA III engine hooks, persistence format, telemetry, and OverDrive runtime governance.
+> **Status:** Phase 1 Core Complete & Live (`v1.0.13`, in testing) | Phase 2 & Polish Queued  
+> **Purpose:** Comprehensive, living technical & architectural reference capturing the complete LibertyLife city simulation model, GTA III engine hooks, persistence format, telemetry, and OverDrive runtime governance. See also [CHANGELOG.md](CHANGELOG.md) and [BUG_LOG.md](BUG_LOG.md).
 
 ---
 
@@ -107,7 +107,7 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 
 ---
 
-## 7. Implemented Engine Hooks, Map Coverage & Telemetry (`v1.0.0` – `v1.0.11`)
+## 7. Implemented Engine Hooks, Map Coverage & Telemetry (`v1.0.0` – `v1.0.13`)
 
 ### 7.1 GTA III Main-Thread Engine Hooks (`v1.0` & `v1.1` Verified)
 | Symbol | v1.0 Address | v1.1 Address | Role in LibertyLife |
@@ -125,10 +125,11 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 | `CPathFind::FindNodeClosestToCoors` | `0x0042CC30` | `0x0042CC30` | 5-arg road/sidewalk node queries against `ThePaths` (`0x008F6754` v1.0 / `0x008F690C` v1.1) |
 | `CHud::SetHelpMessage` | `0x005051E0` | `0x005052C0` | 3-arg help box renderer for user-toggled `F9` Telemetry HUD |
 
-### 7.2 Full 3-Island Map Coverage (22 Districts)
+### 7.2 Full 3-Island Map Coverage (22 Districts, 23 Street Corridors)
 * **Portland (9):** `Trenton`, `Portland Harbor`, `Saint Mark's`, `Hepburn Heights`, `Chinatown`, `Red Light District`, `Callahan Point`, `Atlantic Quays`, `Portland View`.
 * **Staunton Island (8):** `Belleville Park`, `Torrington`, `Bedford Point`, `Newport`, `Fort Staunton`, `Liberty Campus`, `Rockford`, `Aspatria`.
 * **Shoreside Vale (5 + dedicated `801`–`808` waypoints):** `Cedar Grove`, `Pike Creek`, `Wichita Gardens`, `Francis International Airport`, and broad `Shoreside Vale` fallback.
+* **Street Corridors (23):** All major Staunton, Portland, and Shoreside districts have explicit `StreetCorridor` entries so driving between districts never drops `TargetLoad` to the unmapped fallback.
 
 ### 7.3 `2DPedDB` Persistence & Human-Readable CSV
 * **Per-Island Binary Tables:** `LibertyLife_2DPedDB_Portland.bin`, `LibertyLife_2DPedDB_Staunton.bin`, `LibertyLife_2DPedDB_Shoreside.bin` (plus active `LibertyLife_2DPedDB.bin`) saved on island transitions, every 10s, and on shutdown.
@@ -139,5 +140,6 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 * **`ProcessTelemetry` (`LibertyLife_Process.log` & `LibertyLife_Telemetry_Graph.html`):** Session start/end, uptime, Working/Peak/Private/Virtual RAM, ASCII RAM chart, and SVG polyline graph.
 * **Release Channels (`D:\LibertyLife_Releases\` & `releases/`):** Timestamped Dev (`-alpha`, full telemetry) and Production (`LIBERTYLIFE_NO_TELEMETRY=1`) `.asi` builds.
 * **`FootpathDB` (`LibertyLife_FootpathDB.csv`):** Extracts all real footpath nodes (`m_numCarNodes..m_numNodes-1`) and link flags (`0x01` crosses road, `0x02` traffic light) directly from `ThePaths` (`0x008F690C`). Rejects mid-block jaywalk paths and BFS-reroutes peds via sidewalk + designated traffic-light crossings.
-* **360° Radius Ped Retention (`Hooked_RemovePed`):** Blocks GTA III's 2001 camera-cone despawner (`0x004F4426`) for alive civilian/gang peds within a `115m` 360° Euclidean radius while `ms_pPedPool` occupied slots `< 120`.
+* **360° Radius Ped Retention (`Hooked_RemovePed`):** Blocks GTA III's 2001 camera-cone despawner (`0x004F4426`) for alive, non-fading (`+0x15A & 0x80 == 0`) civilian/gang peds within a `115m` 360° Euclidean radius while `ms_pPedPool` occupied slots `< 80` (`PED_360_RETENTION_CAP`), caching slot counts once per frame and giving `ApplyDynamicPopulationCap` `+25` headroom (`MaxPeds` up to `125`) so forward streets never starve.
+* **Model Streaming (`0x00407EA0`):** Verified real `CStreaming::RequestModel(int32_t, int32_t)` (95 callers), rate-limited to 1 request / 150 ms in `Hooked_AddPed` across the 36-model district ped pools.
 * **Automated Verification (`TestHarness.exe`):** 19 test suites (**138 / 138 tests passing**).

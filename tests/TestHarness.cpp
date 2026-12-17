@@ -747,13 +747,13 @@ void Test_FootpathDB_And_360Radius() {
     TEST_ASSERT(fpdb.GetStats().pathsRejected == 1 && fpdb.GetStats().pathsRerouted == 1,
                 "FootpathDB rejection and reroute telemetry incremented");
 
-    // 360-degree radius retention checks (replaces camera-cone despawn)
-    TEST_ASSERT(GTA3Engine::ShouldRetainPedIn360Radius(-80.0f, -60.0f, 90),
-                "Behind-camera ped at 100m (360-deg radius) retained when pool < 120");
-    TEST_ASSERT(!GTA3Engine::ShouldRetainPedIn360Radius(-100.0f, -80.0f, 90),
+    // 360-degree radius retention checks (replaces camera-cone despawn, reserves headroom above 80 slots)
+    TEST_ASSERT(GTA3Engine::ShouldRetainPedIn360Radius(-80.0f, -60.0f, 65),
+                "Behind-camera ped at 100m (360-deg radius) retained when pool < 80");
+    TEST_ASSERT(!GTA3Engine::ShouldRetainPedIn360Radius(-100.0f, -80.0f, 65),
                 "Ped beyond 115m 360-deg radius allowed to despawn into 2DPedDB");
-    TEST_ASSERT(!GTA3Engine::ShouldRetainPedIn360Radius(-10.0f, -10.0f, 125),
-                "Pool safety cap (>= 120 slots) releases ped to prevent 140-slot overflow");
+    TEST_ASSERT(!GTA3Engine::ShouldRetainPedIn360Radius(-10.0f, -10.0f, 85),
+                "Retention cap (>= 80 slots) releases ped so forward streets always keep spawn headroom");
 }
 
 int main() {

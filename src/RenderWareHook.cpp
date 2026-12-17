@@ -16,6 +16,7 @@
 #include <iomanip>
 #include <ctime>
 #include <cstring>
+#include <cstdio>
 #include <cmath>
 #include <intrin.h>
 
@@ -230,6 +231,7 @@ namespace {
     std::mutex g_ghostSpawnMutex;
     constexpr uintptr_t CPED_OFFSET_POS        = 0x34;  // CPlaceable::m_matrix.pos
     constexpr uintptr_t CPED_OFFSET_MOVESPEED  = 0x78;  // CPhysical::m_vecMoveSpeed
+    constexpr uintptr_t CPED_OFFSET_FLAGS_15A  = 0x15A; // CEntity flags byte (bit 7 = 0x80 fade-out removal)
     constexpr uintptr_t CPED_OFFSET_PED_STATE  = 0x224; // CPed::m_nPedState (0x30=DIE, 0x31=DEAD)
     constexpr uintptr_t CPED_OFFSET_IN_VEHICLE = 0x314; // CPed::m_bInVehicle
     constexpr uintptr_t CPED_OFFSET_PED_TYPE   = 0x32C; // CPed::m_ePedType
@@ -251,10 +253,49 @@ namespace {
 
     uintptr_t g_pedPoolObjectsBase = 0;
     uintptr_t g_pedPoolObjectsEnd  = 0;
+    uint32_t  g_cachedOccupiedPedSlots = 999;
     float     g_cachedCamX = 0.0f;
     float     g_cachedCamY = 0.0f;
     float     g_weatherDensityMult = 1.0f;
     float     g_weatherWalkMult    = 1.0f;
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+    uint32_t  g_baselineModelInfo1 = 0;
+    bool      g_modelInfo1CorruptLogged = false;
+    void CheckModelInfo1Integrity(const char* checkpoint) {
+        if (!g_isVersion11 || g_modelInfo1CorruptLogged) return;
+        uint32_t val = 0;
+        if (!SafeReadMemory(GTA3Engine::ADDR_MODEL_INFO_PTRS_V11 + 4, val) || val == 0) return;
+        if (g_baselineModelInfo1 == 0) {
+            if (val >= 0x00400000u && val < 0x30000000u) {
+                g_baselineModelInfo1 = val;
+            }
+            return;
+        }
+        if (val != g_baselineModelInfo1) {
+            g_modelInfo1CorruptLogged = true;
+            char msg[512] = {};
+            std::snprintf(msg, sizeof(msg),
+                          "[MODELINFO1_WATCH] 0x0083D40C changed from 0x%08lX to 0x%08lX at checkpoint='%s' "
+                          "stage='%s' ticks=%llu addCalls=%llu objs=%llu spawned3D=%llu retained360=%llu curbClamps=%llu\n",
+                          static_cast<unsigned long>(g_baselineModelInfo1),
+                          static_cast<unsigned long>(val),
+                          checkpoint ? checkpoint : "?",
+                          g_mainStage ? g_mainStage : "?",
+                          static_cast<unsigned long long>(g_mainThreadTicks),
+                          static_cast<unsigned long long>(g_addPedCalls),
+                          static_cast<unsigned long long>(g_addPedObjectivesSet),
+                          static_cast<unsigned long long>(g_reconstituted3DSpawned),
+                          static_cast<unsigned long long>(g_behindCamRetained),
+                          static_cast<unsigned long long>(g_curbClampsApplied));
+            HANDLE hf = CreateFileA("OverDrive.log", FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hf != INVALID_HANDLE_VALUE) {
+                DWORD w = 0;
+                WriteFile(hf, msg, static_cast<DWORD>(std::strlen(msg)), &w, nullptr);
+                CloseHandle(hf);
+            }
+        }
+    }
+#endif
 
     using PossiblyRemoveVehFn = void(__cdecl*)(void* pVehicle);
     PossiblyRemoveVehFn g_origPossiblyRemoveVeh = nullptr;
@@ -775,6 +816,8 @@ namespace {
         return false;
     }
 
+    uint32_t CountOccupiedPedPoolSlots();
+
     void RefreshPedPoolBounds() {
         uintptr_t poolPtrAddr = g_isVersion11 ? GTA3Engine::ADDR_PED_POOL_V11 : GTA3Engine::ADDR_PED_POOL_V10;
         uintptr_t poolPtr = 0;
@@ -786,6 +829,7 @@ namespace {
             g_pedPoolObjectsBase = objectsBase;
             g_pedPoolObjectsEnd  = objectsBase + static_cast<uintptr_t>(poolSize) * CPED_STRIDE;
         }
+        g_cachedOccupiedPedSlots = CountOccupiedPedPoolSlots();
         float cx = 0.0f, cy = 0.0f;
         if (SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, cx) && SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, cy) &&
             (cx != 0.0f || cy != 0.0f)) {
@@ -822,11 +866,17 @@ namespace {
 
     void __cdecl Hooked_GameProcess() {
         RefreshPedPoolBounds();
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+        CheckModelInfo1Integrity("BEFORE_ORIG_GAME_PROCESS");
+#endif
 
         g_mainStage = "ORIG_GAME_PROCESS";
         if (g_origGameProcess) {
             g_origGameProcess();
         }
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+        CheckModelInfo1Integrity("AFTER_ORIG_GAME_PROCESS");
+#endif
 
         g_mainStage = "HOOK_INSTALL";
         // Install remaining gameplay detours safely on GTA III's main thread after load tick settles
@@ -857,6 +907,9 @@ namespace {
             }
             g_pendingObjectives.clear();
         }
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+        CheckModelInfo1Integrity("AFTER_PENDING_OBJ");
+#endif
 
         // Main-thread 10 Hz simulation bridge (100 ms throttle)
         static DWORD s_lastMainTick = 0;
@@ -880,6 +933,9 @@ namespace {
                 g_mainStage = "CURB_POOL_ENTER";
                 EvaluateLivePedWhiskers(camX, camY);
                 SyncLive3DBuses(camX, camY);
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+                CheckModelInfo1Integrity("AFTER_WHISKERS_BUSES");
+#endif
 
                 // Materialize FootpathDB directly from GTA III's live ThePaths graph once after LoadGame settles
                 if (!g_footpathDBBuilt && g_mainThreadTicks >= 3) {
@@ -895,6 +951,9 @@ namespace {
                         }
                     }
                 }
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+                CheckModelInfo1Integrity("AFTER_FOOTPATH_DB");
+#endif
 
                 // Materialize up to 2 reconstituted 2D->3D ghost peds safely onto sidewalk nodes (if ped pool has headroom)
                 if (g_mainThreadTicks >= 5 && g_addPedHooked && CountOccupiedPedPoolSlots() < 115) {
@@ -915,8 +974,14 @@ namespace {
                             uintptr_t swAddr = reinterpret_cast<uintptr_t>(thePaths) + static_cast<uintptr_t>(swNode) * 0x20u;
                             float sx = 0.0f, sy = 0.0f, sz = 0.0f;
                             if (SafeReadMemory(swAddr, sx) && SafeReadMemory(swAddr + 4, sy) && SafeReadMemory(swAddr + 8, sz)) {
-                                uint32_t modelId = (gp.archetypeID == ARCHETYPE_CIVILIAN_FEMALE || gp.archetypeID == ARCHETYPE_NIGHTCLUBBER) ? 10 : 7;
-                                int pedType = (modelId == 10) ? 5 : 4;
+                                // Verified default.ide: 34=female01 (CIVFEMALE), 7=male01 (CIVMALE) (never spawn Mafia 10 as pedType 5!)
+                                bool wantFemale = (gp.archetypeID == ARCHETYPE_CIVILIAN_FEMALE || gp.archetypeID == ARCHETYPE_NIGHTCLUBBER);
+                                uint32_t modelId = wantFemale ? 34u : 7u;
+                                int pedType = wantFemale ? 5 : 4;
+                                if (!IsModelLoadedInStreaming(modelId) && wantFemale && IsModelLoadedInStreaming(7u)) {
+                                    modelId = 7u;
+                                    pedType = 4;
+                                }
                                 if (IsModelLoadedInStreaming(modelId)) {
                                     float coors[3] = { sx, sy, sz + 0.5f };
                                     if (Hooked_AddPed(pedType, modelId, coors) != nullptr) {
@@ -927,6 +992,9 @@ namespace {
                         }
                     }
                 }
+#ifndef LIBERTYLIFE_NO_TELEMETRY
+                CheckModelInfo1Integrity("AFTER_RECONSTITUTE_3D");
+#endif
                 g_mainStage = "CURB_POOL_EXIT";
 
                 // Render F9 Telemetry HUD in-game only after user presses F9 (and not while F10 Debug Menu is open)
@@ -1107,7 +1175,8 @@ namespace {
                     scheduledModel = ArchetypeSpawner::ResolveScheduledModel(ghost, dist, phase, static_cast<uint32_t>(seq));
                 }
 
-                // Only swap model if gender matches pedType (4=male, 5=female); stream variety models asynchronously
+                // Only swap model if gender matches pedType (4=male, 5=female); stream variety models gently (max 1 req/150ms)
+                static DWORD s_lastModelReqMs = 0;
                 bool pedIsFemale = (pedType == 5);
                 bool modelIsFemale = ArchetypeSpawner::IsFemaleModel(scheduledModel);
                 if (scheduledModel > 0 && modelIsFemale == pedIsFemale) {
@@ -1115,8 +1184,12 @@ namespace {
                         modelIndex = static_cast<uint32_t>(scheduledModel);
                         g_addPedOverridden++;
                     } else if (g_isVersion11) {
-                        auto reqFn = reinterpret_cast<RequestModelFn>(GTA3Engine::ADDR_REQUEST_MODEL_V11);
-                        reqFn(scheduledModel, 0);
+                        DWORD reqNow = GetTickCount();
+                        if ((reqNow - s_lastModelReqMs) >= 150) {
+                            s_lastModelReqMs = reqNow;
+                            auto reqFn = reinterpret_cast<RequestModelFn>(GTA3Engine::ADDR_REQUEST_MODEL_V11);
+                            reqFn(scheduledModel, 0);
+                        }
                     }
                 }
             }
@@ -1204,15 +1277,20 @@ namespace {
             // 360-degree radius persistence: block GTA III's 2001 camera-cone despawner (0x004F4426) within 115m
             if (g_isVersion11 && _ReturnAddress() == reinterpret_cast<void*>(GTA3Engine::ADDR_MANAGE_POP_REMOVE_RET_V11)) {
                 uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
+                const bool inPoolBounds = (g_pedPoolObjectsBase != 0 && base >= g_pedPoolObjectsBase && base < g_pedPoolObjectsEnd &&
+                                           ((base - g_pedPoolObjectsBase) % CPED_STRIDE) == 0);
+                uint8_t flags15A = 0x80;
                 uint8_t inVehicle = 1;
                 int32_t pedType = -1;
                 int32_t pedState = 0;
                 float px = 0.0f, py = 0.0f;
-                if (SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVehicle) && inVehicle == 0 &&
+                if (inPoolBounds && (g_cachedCamX != 0.0f || g_cachedCamY != 0.0f) &&
+                    SafeReadMemory(base + CPED_OFFSET_FLAGS_15A, flags15A) && (flags15A & 0x80) == 0 && // Allow already-faded-out peds to despawn
+                    SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVehicle) && inVehicle == 0 &&
                     SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) && IsCurbSafePedType(pedType) &&
                     SafeReadMemory(base + CPED_OFFSET_PED_STATE, pedState) && pedState != 0x30 && pedState != 0x31 &&
                     SafeReadMemory(base + CPED_OFFSET_POS, px) && SafeReadMemory(base + CPED_OFFSET_POS + 4, py)) {
-                    if (GTA3Engine::ShouldRetainPedIn360Radius(px - g_cachedCamX, py - g_cachedCamY, CountOccupiedPedPoolSlots())) {
+                    if (GTA3Engine::ShouldRetainPedIn360Radius(px - g_cachedCamX, py - g_cachedCamY, g_cachedOccupiedPedSlots)) {
                         g_behindCamRetained++;
                         return; // Keep alive behind camera inside 360° 115m bubble!
                     }
@@ -1279,16 +1357,17 @@ namespace {
     void ApplyDynamicPopulationCap(uint32_t targetLoad, float densityMultiplier) {
         ResolveGTA3VersionAddresses();
         float scaledLoad = static_cast<float>(targetLoad) * (densityMultiplier > 0.1f ? densityMultiplier : 1.0f);
-        int32_t maxPeds = static_cast<int32_t>(scaledLoad + 0.5f);
-        if (maxPeds < 5) maxPeds = 5;
-        if (maxPeds > 400) maxPeds = 400;
+        // Reserve headroom above the 80-slot behind-camera 360-deg retention cap so forward streets never starve
+        int32_t maxPeds = static_cast<int32_t>(scaledLoad + 25.5f);
+        if (maxPeds < 35) maxPeds = 35;
+        if (maxPeds > 125) maxPeds = 125;
 
         if (g_resolvedMaxPedsAddr != 0) {
             SafeWriteMemory(g_resolvedMaxPedsAddr, maxPeds);
         }
         if (g_resolvedPedDensAddr != 0) {
-            float mult = scaledLoad / 25.0f;
-            if (mult < 0.4f) mult = 0.4f;
+            float mult = scaledLoad / 20.0f;
+            if (mult < 0.8f) mult = 0.8f;
             if (mult > 6.0f) mult = 6.0f;
             SafeWriteMemory(g_resolvedPedDensAddr, mult);
         }
@@ -1501,7 +1580,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                 std::ofstream status(m_baseDir + "LibertyLife_Status.log", std::ios::trunc);
                 if (status.is_open()) {
                     status << "====================================================================\n"
-                           << "  LIBERTYLIFE LIVE SIMULATION & GAME TELEMETRY\n"
+                           << "  LIBERTYLIFE " << LIBERTYLIFE_VERSION << " LIVE SIMULATION & GAME TELEMETRY\n"
                            << "====================================================================\n"
                            << "Timestamp        : " << ts << "\n"
                            << "ExeSession       : PID=" << ProcessTelemetry::Instance().GetPid()
@@ -1541,7 +1620,9 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << " | Validated=" << m_footpathDB.GetStats().pathsValidated
                            << " | Rejected=" << m_footpathDB.GetStats().pathsRejected
                            << " | Rerouted=" << m_footpathDB.GetStats().pathsRerouted << "\n"
-                           << "Radius360        : RetainedBehindCam=" << g_behindCamRetained << "\n"
+                           << "Radius360        : RetainedBehindCam=" << g_behindCamRetained
+                           << " | ModelInfo1=0x" << std::hex << g_baselineModelInfo1 << std::dec
+                           << " (Corrupt=" << (g_modelInfo1CorruptLogged ? "YES" : "NO") << ")\n"
                            << "CamPos           : (" << camX << ", " << camY << ", " << camZ << ")\n"
                            << "Hooks            : AddPed=" << (g_addPedHooked ? "HOOKED" : "PENDING")
                            << " (Calls=" << g_addPedCalls << ", Overridden=" << g_addPedOverridden

@@ -23,7 +23,7 @@ Instead of despawning citizens into the void when you turn around, off-screen pe
 
 ---
 
-## Key Features (`v1.0.7`)
+## Key Features (`v1.0.13`)
 
 ### 1. Living City Schedules & Citizen Classes
 * **65% Working Class / 35% Standby Class:** Working citizens commute from residential districts at **07:00** to industrial/commercial hubs, drift toward food/market plazas at **Lunch** and **Dinner**, and return home around **18:00 (6 PM)**. Standby locals populate parks, neighborhoods, and nightlife strips.
@@ -98,8 +98,8 @@ cmake --build build --config Release
 
 ```text
 ====================================================================
-  TEST SUMMARY: 110 / 110 tests passed (100%)
+  TEST SUMMARY: 138 / 138 tests passed (100%)
 ====================================================================
 ```
 
-For the full technical specification, memory layouts, and verified v1.0/v1.1 addresses, see [docs/DESIGN_MODEL.md](docs/DESIGN_MODEL.md).
+For the full technical specification, memory layouts, and verified v1.0/v1.1 addresses, see [docs/DESIGN_MODEL.md](docs/DESIGN_MODEL.md), [docs/CHANGELOG.md](docs/CHANGELOG.md), and [docs/BUG_LOG.md](docs/BUG_LOG.md).

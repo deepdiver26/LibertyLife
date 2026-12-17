@@ -202,6 +202,37 @@ void OverDriveVEH::WriteForensicCrashLog(PEXCEPTION_POINTERS pExceptionInfo, con
         DWORD written = 0;
         WriteFile(hFile, logBuf, static_cast<DWORD>(len), &written, NULL);
     }
+
+    // Safely dump top 16 stack dwords + ModelInfo[1] using VirtualQuery (no recursive fault risk)
+    auto isReadable = [](uintptr_t p, size_t sz) -> bool {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(p), &mbi, sizeof(mbi)) == 0) return false;
+        if (mbi.State != MEM_COMMIT) return false;
+        const DWORD prot = mbi.Protect & 0xFF;
+        if (prot == PAGE_NOACCESS || prot == PAGE_EXECUTE) return false;
+        uintptr_t end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        return (p + sz) <= end;
+    };
+    if (rEsp != 0 && isReadable(static_cast<uintptr_t>(rEsp), 16 * sizeof(DWORD))) {
+        const DWORD* sp = reinterpret_cast<const DWORD*>(static_cast<uintptr_t>(rEsp));
+        char stackBuf[512] = {};
+        int slen = std::snprintf(
+            stackBuf, sizeof(stackBuf),
+            "Stack ESP[0..15]  : %08lX %08lX %08lX %08lX | %08lX %08lX %08lX %08lX\n"
+            "                    %08lX %08lX %08lX %08lX | %08lX %08lX %08lX %08lX\n",
+            static_cast<unsigned long>(sp[0]),  static_cast<unsigned long>(sp[1]),
+            static_cast<unsigned long>(sp[2]),  static_cast<unsigned long>(sp[3]),
+            static_cast<unsigned long>(sp[4]),  static_cast<unsigned long>(sp[5]),
+            static_cast<unsigned long>(sp[6]),  static_cast<unsigned long>(sp[7]),
+            static_cast<unsigned long>(sp[8]),  static_cast<unsigned long>(sp[9]),
+            static_cast<unsigned long>(sp[10]), static_cast<unsigned long>(sp[11]),
+            static_cast<unsigned long>(sp[12]), static_cast<unsigned long>(sp[13]),
+            static_cast<unsigned long>(sp[14]), static_cast<unsigned long>(sp[15]));
+        if (slen > 0) {
+            DWORD w = 0;
+            WriteFile(hFile, stackBuf, static_cast<DWORD>(slen), &w, NULL);
+        }
+    }
     CloseHandle(hFile);
 }
 

@@ -413,6 +413,116 @@ void SpatialDistrictManager::InitializeStreetCorridors() {
         { -1250.0f, -180.0f, 0.0f, -820.0f, 180.0f, 80.0f },
         40
     });
+
+    // 13. Fort Staunton Grand Boulevard (Construction & commercial corridor)
+    m_streets.push_back({
+        1008,
+        "Fort Staunton Grand Boulevard",
+        STREET_OPEN_AVENUE,
+        DISTRICT_FORT_STAUNTON,
+        { 50.0f, -200.0f, 0.0f, 450.0f, 150.0f, 120.0f },
+        100
+    });
+
+    // 14. Liberty Campus University Walk
+    m_streets.push_back({
+        1009,
+        "Liberty Campus University Walk",
+        STREET_OPEN_AVENUE,
+        DISTRICT_LIBERTY_CAMPUS,
+        { 150.0f, 100.0f, 0.0f, 500.0f, 450.0f, 120.0f },
+        100
+    });
+
+    // 15. Aspatria Stadium Boulevard
+    m_streets.push_back({
+        1010,
+        "Aspatria Stadium Boulevard",
+        STREET_OPEN_AVENUE,
+        DISTRICT_ASPATRIA,
+        { -250.0f, 100.0f, 0.0f, 150.0f, 650.0f, 120.0f },
+        100
+    });
+
+    // 16. Rockford Carson Hospital Avenue
+    m_streets.push_back({
+        1011,
+        "Rockford Hospital Avenue",
+        STREET_OPEN_AVENUE,
+        DISTRICT_ROCKFORD,
+        { 100.0f, 400.0f, 0.0f, 450.0f, 750.0f, 120.0f },
+        80
+    });
+
+    // 17. Newport Waterfront Boulevard
+    m_streets.push_back({
+        1012,
+        "Newport Waterfront Boulevard",
+        STREET_OPEN_AVENUE,
+        DISTRICT_NEWPORT,
+        { 300.0f, -900.0f, 0.0f, 550.0f, -200.0f, 120.0f },
+        100
+    });
+
+    // 18. Hepburn Heights Plaza Road
+    m_streets.push_back({
+        2005,
+        "Hepburn Heights Plaza Road",
+        STREET_STANDARD_ROAD,
+        DISTRICT_HEPBURN_HEIGHTS,
+        { 750.0f, -600.0f, 0.0f, 1050.0f, -150.0f, 100.0f },
+        60
+    });
+
+    // 19. Trenton Industrial Way
+    m_streets.push_back({
+        2006,
+        "Trenton Industrial Way",
+        STREET_STANDARD_ROAD,
+        DISTRICT_TRENTON,
+        { 1050.0f, -1200.0f, 0.0f, 1350.0f, -900.0f, 70.0f },
+        55
+    });
+
+    // 20. Callahan Point Approach
+    m_streets.push_back({
+        2007,
+        "Callahan Point Approach",
+        STREET_STANDARD_ROAD,
+        DISTRICT_CALLAHAN_POINT,
+        { 650.0f, -1100.0f, 0.0f, 920.0f, -850.0f, 80.0f },
+        50
+    });
+
+    // 21. Atlantic Quays Dock Road
+    m_streets.push_back({
+        2008,
+        "Atlantic Quays Dock Road",
+        STREET_STANDARD_ROAD,
+        DISTRICT_ATLANTIC_QUAYS,
+        { 780.0f, -1350.0f, 0.0f, 1100.0f, -1100.0f, 60.0f },
+        45
+    });
+
+    // 22. Portland View Avenue
+    m_streets.push_back({
+        2009,
+        "Portland View Avenue",
+        STREET_STANDARD_ROAD,
+        DISTRICT_PORTLAND_VIEW,
+        { 1050.0f, -450.0f, 0.0f, 1350.0f, -100.0f, 100.0f },
+        55
+    });
+
+    // 23. Wichita Gardens Drive
+    m_streets.push_back({
+        2010,
+        "Wichita Gardens Drive",
+        STREET_STANDARD_ROAD,
+        DISTRICT_WICHITA_GARDENS,
+        { -800.0f, -200.0f, 0.0f, -450.0f, 250.0f, 120.0f },
+        50
+    });
 }
 
 const AABB3D* SpatialDistrictManager::FindDistrictByPoint(float x, float y, float z) const {

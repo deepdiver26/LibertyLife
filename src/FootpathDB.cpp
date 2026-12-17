@@ -1,4 +1,5 @@
 #include "../include/FootpathDB.h"
+#include "../include/OverDrive_VEH.h"
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
@@ -9,13 +10,19 @@
 
 namespace {
     template <typename T>
-    bool SafeReadPathMem(uintptr_t addr, T& outVal) {
+    bool SafeReadPathMemRaw(uintptr_t addr, T& outVal) {
         __try {
             outVal = *reinterpret_cast<const volatile T*>(addr);
             return true;
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             return false;
         }
+    }
+
+    template <typename T>
+    bool SafeReadPathMem(uintptr_t addr, T& outVal) {
+        OverDriveVEH::ScopedMemoryProbe probe;
+        return SafeReadPathMemRaw(addr, outVal);
     }
 
     IslandID ClassifyIsland2D(float x, float y) {

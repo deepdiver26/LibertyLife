@@ -10,6 +10,9 @@
 #include "CityEvents.h"
 #include "FootpathDB.h"
 
+// Current LibertyLife build version
+constexpr const char* LIBERTYLIFE_VERSION = "v1.0.13";
+
 // Verified GTA III v1.0 & v1.1 memory addresses (DK22Pac plugin-sdk)
 namespace GTA3Engine {
     // CClock
@@ -67,7 +70,8 @@ namespace GTA3Engine {
     // Physical 3D Bus/Coach transit (v1.1 verified)
     constexpr int32_t   MODEL_BUS                 = 121;
     constexpr int32_t   MODEL_COACH               = 127;
-    constexpr uintptr_t ADDR_REQUEST_MODEL_V11    = 0x00407E70;
+    constexpr uintptr_t ADDR_REQUEST_MODEL_V11    = 0x00407EA0; // CStreaming::RequestModel(int32_t, int32_t) __cdecl (95 callers)
+    constexpr uintptr_t ADDR_MODEL_INFO_PTRS_V11  = 0x0083D408; // CModelInfo::ms_modelInfoPtrs[]
     constexpr uintptr_t ADDR_VEHICLE_POOL_V11     = 0x00880DD8;
     constexpr uintptr_t ADDR_CHOOSE_CAR_MODEL_V11 = 0x00417EC0;
     constexpr uintptr_t CVEH_STRIDE               = 0x5A8;
@@ -82,9 +86,11 @@ namespace GTA3Engine {
     }
 
     // Pure 360-degree retention radius (replaces GTA III's 2001 camera-cone despawn)
-    constexpr float PED_360_RADIUS = 115.0f;
+    // Cap retention at 80 occupied slots (leaving 40+ forward spawn slots inside the 140-slot ped pool!)
+    constexpr float    PED_360_RADIUS        = 115.0f;
+    constexpr uint32_t PED_360_RETENTION_CAP = 80;
     inline bool ShouldRetainPedIn360Radius(float dx, float dy, uint32_t occupiedSlots) {
-        return (occupiedSlots < 120) && ((dx * dx + dy * dy) <= (PED_360_RADIUS * PED_360_RADIUS));
+        return (occupiedSlots < PED_360_RETENTION_CAP) && ((dx * dx + dy * dy) <= (PED_360_RADIUS * PED_360_RADIUS));
     }
 }
 
