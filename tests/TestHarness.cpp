@@ -721,6 +721,41 @@ void Test_CityEvents_Weather_Surges_Nightlife() {
                 "Nightlife cluster zone inactive during morning work hours");
 }
 
+void Test_FootpathDB_And_360Radius() {
+    std::cout << "\n=== [TEST 19] FootpathDB Path Validation, Rerouting & 360-Degree Ped Retention ===\n";
+    FootpathDB fpdb;
+    // Build a small block: Side A (100 -> 101), Side B (200 -> 201)
+    // Direct link 100 <-> 200 is mid-block JAYWALK (forbidden); 101 <-> 201 is TRAFFIC LIGHT crossing (allowed!)
+    fpdb.AddNode({ 100, ISLAND_PORTLAND, 10.0f,  0.0f, 10.0f, 0, {} });
+    fpdb.AddNode({ 101, ISLAND_PORTLAND, 10.0f, 30.0f, 10.0f, 0, {} });
+    fpdb.AddNode({ 200, ISLAND_PORTLAND, 24.0f,  0.0f, 10.0f, 0, {} });
+    fpdb.AddNode({ 201, ISLAND_PORTLAND, 24.0f, 30.0f, 10.0f, 0, {} });
+    fpdb.AddUndirectedEdge(100, 101, LINK_SIDEWALK);
+    fpdb.AddUndirectedEdge(200, 201, LINK_SIDEWALK);
+    fpdb.AddUndirectedEdge(100, 200, LINK_JAYWALK_ROAD);
+    fpdb.AddUndirectedEdge(101, 201, LINK_CROSSWALK_LIGHT);
+
+    std::vector<int32_t> submittedX = { 100, 200 };
+    std::vector<int32_t> safePath;
+    bool rerouted = false;
+    bool ok = fpdb.ValidateAndReroutePath(submittedX, safePath, rerouted);
+    TEST_ASSERT(ok && rerouted,
+                "Mid-block jaywalk path X rejected and rerouted via FootpathDB");
+    TEST_ASSERT(safePath.size() == 4 &&
+                safePath[0] == 100 && safePath[1] == 101 && safePath[2] == 201 && safePath[3] == 200,
+                "Rerouted path walks sidewalk (100->101) -> traffic light (101->201) -> destination (200)");
+    TEST_ASSERT(fpdb.GetStats().pathsRejected == 1 && fpdb.GetStats().pathsRerouted == 1,
+                "FootpathDB rejection and reroute telemetry incremented");
+
+    // 360-degree radius retention checks (replaces camera-cone despawn)
+    TEST_ASSERT(GTA3Engine::ShouldRetainPedIn360Radius(-80.0f, -60.0f, 90),
+                "Behind-camera ped at 100m (360-deg radius) retained when pool < 120");
+    TEST_ASSERT(!GTA3Engine::ShouldRetainPedIn360Radius(-100.0f, -80.0f, 90),
+                "Ped beyond 115m 360-deg radius allowed to despawn into 2DPedDB");
+    TEST_ASSERT(!GTA3Engine::ShouldRetainPedIn360Radius(-10.0f, -10.0f, 125),
+                "Pool safety cap (>= 120 slots) releases ped to prevent 140-slot overflow");
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "====================================================================\n";
@@ -747,6 +782,7 @@ int main() {
     Test_VehiclePersistenceGuard();
     Test_Phase1_BusTransitService();
     Test_CityEvents_Weather_Surges_Nightlife();
+    Test_FootpathDB_And_360Radius();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("

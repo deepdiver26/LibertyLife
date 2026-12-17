@@ -17,6 +17,7 @@
 #include <ctime>
 #include <cstring>
 #include <cmath>
+#include <intrin.h>
 
 namespace {
     std::recursive_mutex g_coreMutex;
@@ -215,6 +216,8 @@ namespace {
     uint64_t g_realLosSteers = 0;
     uint64_t g_sidewalkSnaps = 0;
     uint64_t g_reconstituted3DSpawned = 0;
+    uint64_t g_behindCamRetained = 0;
+    bool     g_footpathDBBuilt = false;
     const char* g_mainStage = "IDLE";
 
     struct PendingObjectivePed {
@@ -227,6 +230,7 @@ namespace {
     std::mutex g_ghostSpawnMutex;
     constexpr uintptr_t CPED_OFFSET_POS        = 0x34;  // CPlaceable::m_matrix.pos
     constexpr uintptr_t CPED_OFFSET_MOVESPEED  = 0x78;  // CPhysical::m_vecMoveSpeed
+    constexpr uintptr_t CPED_OFFSET_PED_STATE  = 0x224; // CPed::m_nPedState (0x30=DIE, 0x31=DEAD)
     constexpr uintptr_t CPED_OFFSET_IN_VEHICLE = 0x314; // CPed::m_bInVehicle
     constexpr uintptr_t CPED_OFFSET_PED_TYPE   = 0x32C; // CPed::m_ePedType
     constexpr uintptr_t CPED_STRIDE            = 0x5F0; // sizeof(CPlayerPed) in CPools::ms_pPedPool!
@@ -877,6 +881,21 @@ namespace {
                 EvaluateLivePedWhiskers(camX, camY);
                 SyncLive3DBuses(camX, camY);
 
+                // Materialize FootpathDB directly from GTA III's live ThePaths graph once after LoadGame settles
+                if (!g_footpathDBBuilt && g_mainThreadTicks >= 3) {
+                    auto& core = LibertyLifeCore::Instance();
+                    if (core.GetFootpathDB().BuildFromMemory(reinterpret_cast<uintptr_t>(thePaths))) {
+                        g_footpathDBBuilt = true;
+                        char modBuf[MAX_PATH] = {};
+                        if (GetModuleFileNameA(nullptr, modBuf, MAX_PATH)) {
+                            std::string exePath(modBuf);
+                            size_t sl = exePath.find_last_of("\\/");
+                            std::string dir = (sl != std::string::npos) ? exePath.substr(0, sl + 1) : "";
+                            core.GetFootpathDB().SaveToCSV(dir + "LibertyLife_FootpathDB.csv");
+                        }
+                    }
+                }
+
                 // Materialize up to 2 reconstituted 2D->3D ghost peds safely onto sidewalk nodes (if ped pool has headroom)
                 if (g_mainThreadTicks >= 5 && g_addPedHooked && CountOccupiedPedPoolSlots() < 115) {
                     std::vector<GhostPedestrian16> batch;
@@ -1119,20 +1138,26 @@ namespace {
                         objType = 1; // OBJECTIVE_WAIT_ON_FOOT: loiter/cluster outside clubs & diners
                         dest = Vec3{ px, py, pz };
                     } else if (!LibertyLifeCore::Instance().GetDistricts().IsPointInCrosswalkGate(px, py, pz)) {
-                        // Prevent mid-block road crossings: snap objective to a same-side sidewalk node
-                        float dx = dest.x - px, dy = dest.y - py;
-                        float lenSq = dx * dx + dy * dy;
-                        if (lenSq > 1.0f) {
-                            float invLen = 1.0f / std::sqrt(lenSq);
-                            Vec3 probe{ px + dx * invLen * 18.0f, py + dy * invLen * 18.0f, pz };
-                            void* thePaths = reinterpret_cast<void*>(g_isVersion11 ? GTA3Engine::ADDR_THE_PATHS_V11 : GTA3Engine::ADDR_THE_PATHS_V10);
-                            auto findNode = reinterpret_cast<FindNodeClosestFn>(GTA3Engine::ADDR_FIND_NODE_CLOSEST);
-                            int swIdx = findNode(thePaths, probe, 1, 30.0f, false, false);
-                            if (swIdx >= 0 && swIdx < 4930) {
-                                uintptr_t swAddr = reinterpret_cast<uintptr_t>(thePaths) + static_cast<uintptr_t>(swIdx) * 0x20u;
-                                float nx = 0.0f, ny = 0.0f, nz = 0.0f;
-                                if (SafeReadMemory(swAddr, nx) && SafeReadMemory(swAddr + 4, ny) && SafeReadMemory(swAddr + 8, nz)) {
-                                    dest = Vec3{ nx, ny, nz };
+                        // Submit candidate path X (ped -> dest) to FootpathDB; reject mid-block jaywalks and reroute via safe footpath / traffic-light crossing
+                        float stepX = 0.0f, stepY = 0.0f, stepZ = 0.0f;
+                        auto& fpdb = LibertyLifeCore::Instance().GetFootpathDB();
+                        if (fpdb.IsBuilt() && fpdb.ResolveSafeDestinationStep(px, py, dest.x, dest.y, stepX, stepY, stepZ)) {
+                            dest = Vec3{ stepX, stepY, stepZ };
+                        } else {
+                            float dx = dest.x - px, dy = dest.y - py;
+                            float lenSq = dx * dx + dy * dy;
+                            if (lenSq > 1.0f) {
+                                float invLen = 1.0f / std::sqrt(lenSq);
+                                Vec3 probe{ px + dx * invLen * 18.0f, py + dy * invLen * 18.0f, pz };
+                                void* thePaths = reinterpret_cast<void*>(g_isVersion11 ? GTA3Engine::ADDR_THE_PATHS_V11 : GTA3Engine::ADDR_THE_PATHS_V10);
+                                auto findNode = reinterpret_cast<FindNodeClosestFn>(GTA3Engine::ADDR_FIND_NODE_CLOSEST);
+                                int swIdx = findNode(thePaths, probe, 1, 30.0f, false, false);
+                                if (swIdx >= 0 && swIdx < 4930) {
+                                    uintptr_t swAddr = reinterpret_cast<uintptr_t>(thePaths) + static_cast<uintptr_t>(swIdx) * 0x20u;
+                                    float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+                                    if (SafeReadMemory(swAddr, nx) && SafeReadMemory(swAddr + 4, ny) && SafeReadMemory(swAddr + 8, nz)) {
+                                        dest = Vec3{ nx, ny, nz };
+                                    }
                                 }
                             }
                         }
@@ -1176,6 +1201,23 @@ namespace {
 
     void __cdecl Hooked_RemovePed(void* pPed) {
         if (pPed) {
+            // 360-degree radius persistence: block GTA III's 2001 camera-cone despawner (0x004F4426) within 115m
+            if (g_isVersion11 && _ReturnAddress() == reinterpret_cast<void*>(GTA3Engine::ADDR_MANAGE_POP_REMOVE_RET_V11)) {
+                uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
+                uint8_t inVehicle = 1;
+                int32_t pedType = -1;
+                int32_t pedState = 0;
+                float px = 0.0f, py = 0.0f;
+                if (SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVehicle) && inVehicle == 0 &&
+                    SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) && IsCurbSafePedType(pedType) &&
+                    SafeReadMemory(base + CPED_OFFSET_PED_STATE, pedState) && pedState != 0x30 && pedState != 0x31 &&
+                    SafeReadMemory(base + CPED_OFFSET_POS, px) && SafeReadMemory(base + CPED_OFFSET_POS + 4, py)) {
+                    if (GTA3Engine::ShouldRetainPedIn360Radius(px - g_cachedCamX, py - g_cachedCamY, CountOccupiedPedPoolSlots())) {
+                        g_behindCamRetained++;
+                        return; // Keep alive behind camera inside 360° 115m bubble!
+                    }
+                }
+            }
             for (size_t i = 0; i < g_pendingObjectives.size();) {
                 if (g_pendingObjectives[i].pPed == pPed) {
                     g_pendingObjectives[i] = g_pendingObjectives.back();
@@ -1492,6 +1534,14 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << " | HubEntries: " << m_ghostPool.GetHubDespawnCount() << "\n"
                            << "BusTransit       : " << m_busTransit.GetStatusSummary(m_activeIsland) << "\n"
                            << "CityEvents       : CommuterSurges=" << m_cityEvents.GetTotalSurgesTriggered() << "\n"
+                           << "FootpathDB       : Nodes=" << m_footpathDB.GetStats().totalFootpathNodes
+                           << " | Sidewalk=" << m_footpathDB.GetStats().sidewalkLinks
+                           << " | LightCross=" << m_footpathDB.GetStats().lightCrossLinks
+                           << " | BlockedJaywalk=" << m_footpathDB.GetStats().blockedJaywalkLinks
+                           << " | Validated=" << m_footpathDB.GetStats().pathsValidated
+                           << " | Rejected=" << m_footpathDB.GetStats().pathsRejected
+                           << " | Rerouted=" << m_footpathDB.GetStats().pathsRerouted << "\n"
+                           << "Radius360        : RetainedBehindCam=" << g_behindCamRetained << "\n"
                            << "CamPos           : (" << camX << ", " << camY << ", " << camZ << ")\n"
                            << "Hooks            : AddPed=" << (g_addPedHooked ? "HOOKED" : "PENDING")
                            << " (Calls=" << g_addPedCalls << ", Overridden=" << g_addPedOverridden

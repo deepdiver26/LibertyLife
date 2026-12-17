@@ -138,4 +138,6 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 * **`LibertyLife_Status.log` (2s) & `LibertyLife_Debug.log` (10 Hz up to 1 GB):** Real timestamp, in-game day/time, schedule phase, latest saved mission (`GTA3sf*.b`), hook counters, footpath stretch breakdowns, and per-ped traces.
 * **`ProcessTelemetry` (`LibertyLife_Process.log` & `LibertyLife_Telemetry_Graph.html`):** Session start/end, uptime, Working/Peak/Private/Virtual RAM, ASCII RAM chart, and SVG polyline graph.
 * **Release Channels (`D:\LibertyLife_Releases\` & `releases/`):** Timestamped Dev (`-alpha`, full telemetry) and Production (`LIBERTYLIFE_NO_TELEMETRY=1`) `.asi` builds.
-* **Automated Verification (`TestHarness.exe`):** 18 test suites (**132 / 132 tests passing**).
+* **`FootpathDB` (`LibertyLife_FootpathDB.csv`):** Extracts all real footpath nodes (`m_numCarNodes..m_numNodes-1`) and link flags (`0x01` crosses road, `0x02` traffic light) directly from `ThePaths` (`0x008F690C`). Rejects mid-block jaywalk paths and BFS-reroutes peds via sidewalk + designated traffic-light crossings.
+* **360° Radius Ped Retention (`Hooked_RemovePed`):** Blocks GTA III's 2001 camera-cone despawner (`0x004F4426`) for alive civilian/gang peds within a `115m` 360° Euclidean radius while `ms_pPedPool` occupied slots `< 120`.
+* **Automated Verification (`TestHarness.exe`):** 19 test suites (**138 / 138 tests passing**).

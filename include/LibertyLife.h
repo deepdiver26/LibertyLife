@@ -8,6 +8,7 @@
 #include "AABBCorridor.h"
 #include "BusTransit.h"
 #include "CityEvents.h"
+#include "FootpathDB.h"
 
 // Verified GTA III v1.0 & v1.1 memory addresses (DK22Pac plugin-sdk)
 namespace GTA3Engine {
@@ -55,6 +56,7 @@ namespace GTA3Engine {
     constexpr uintptr_t ADDR_SET_EVASIVE_DIVE_V11 = 0x004D3440;
     constexpr uintptr_t ADDR_SET_EVASIVE_STEP_V11 = 0x004D3870;
     constexpr uintptr_t ADDR_APPLY_MOVESPEED_V11  = 0x00495BD0;
+    constexpr uintptr_t ADDR_MANAGE_POP_REMOVE_RET_V11 = 0x004F4426;
     constexpr uintptr_t ADDR_PED_POOL_V10         = 0x008F2C60;
     constexpr uintptr_t ADDR_PED_POOL_V11         = 0x008F2D14;
 
@@ -77,6 +79,12 @@ namespace GTA3Engine {
 
     inline bool ShouldPreservePlayerVehicle(bool hasBeenOwnedByPlayer, bool isBeingCarJacked, float distSqToCam) {
         return (hasBeenOwnedByPlayer || isBeingCarJacked) && (distSqToCam <= PLAYER_VEH_PROTECT_DIST_SQ);
+    }
+
+    // Pure 360-degree retention radius (replaces GTA III's 2001 camera-cone despawn)
+    constexpr float PED_360_RADIUS = 115.0f;
+    inline bool ShouldRetainPedIn360Radius(float dx, float dy, uint32_t occupiedSlots) {
+        return (occupiedSlots < 120) && ((dx * dx + dy * dy) <= (PED_360_RADIUS * PED_360_RADIUS));
     }
 }
 
@@ -102,6 +110,7 @@ public:
     SpatialDistrictManager& GetDistricts() { return m_districtManager; }
     BusTransitManager& GetBusTransit() { return m_busTransit; }
     CityEventsManager& GetCityEvents() { return m_cityEvents; }
+    FootpathDB& GetFootpathDB() { return m_footpathDB; }
     const LibertyLifeConfig& GetConfig() const { return m_config; }
 
     bool IsInitialized() const { return m_initialized; }
@@ -121,6 +130,7 @@ private:
     SpatialDistrictManager m_districtManager;
     BusTransitManager m_busTransit;
     CityEventsManager m_cityEvents;
+    FootpathDB m_footpathDB;
 
     uint32_t m_currentTargetStreetLoad = 35;
     const char* m_currentStreetName = "Liberty City";
