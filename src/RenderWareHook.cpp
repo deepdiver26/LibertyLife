@@ -1052,17 +1052,30 @@ namespace {
                 CheckModelInfo1Integrity("AFTER_FOOTPATH_DB");
 #endif
 
-                // Materialize up to 2 reconstituted 2D->3D ghost peds safely onto sidewalk nodes (if ped pool has headroom)
-                if (g_mainThreadTicks >= 5 && g_addPedHooked && CountOccupiedPedPoolSlots() < 115) {
+                // Materialize at most 1 reconstituted 2D->3D ghost ped every 500ms (prevents node-stacking & mid-air spawns)
+                if (g_mainThreadTicks >= 5 && (g_mainThreadTicks % 5) == 0 && g_addPedHooked && g_cachedOccupiedPedSlots < 75) {
                     std::vector<GhostPedestrian16> batch;
                     {
                         std::lock_guard<std::mutex> slock(g_ghostSpawnMutex);
-                        size_t take = (std::min)(g_pendingGhostSpawns.size(), size_t(2));
-                        if (take > 0) {
-                            batch.assign(g_pendingGhostSpawns.begin(), g_pendingGhostSpawns.begin() + take);
-                            g_pendingGhostSpawns.erase(g_pendingGhostSpawns.begin(), g_pendingGhostSpawns.begin() + take);
+                        if (!g_pendingGhostSpawns.empty()) {
+                            batch.push_back(g_pendingGhostSpawns.front());
+                            g_pendingGhostSpawns.erase(g_pendingGhostSpawns.begin());
                         }
                     }
+                    // Helper: check if any existing ped is within 8m of (sx, sy) so we never stack peds on heads
+                    auto isSpotOccupied = [&](float tx, float ty) -> bool {
+                        if (g_pedPoolObjectsBase == 0 || g_pedPoolObjectsEnd <= g_pedPoolObjectsBase) return false;
+                        for (uintptr_t p = g_pedPoolObjectsBase; p < g_pedPoolObjectsEnd; p += CPED_STRIDE) {
+                            float ex = 0.0f, ey = 0.0f;
+                            int32_t eState = 0;
+                            if (SafeReadMemory(p + CPED_OFFSET_PED_STATE, eState) && eState != 0 &&
+                                SafeReadMemory(p + CPED_OFFSET_POS, ex) && SafeReadMemory(p + CPED_OFFSET_POS + 4, ey)) {
+                                float edx = ex - tx, edy = ey - ty;
+                                if ((edx * edx + edy * edy) < (8.0f * 8.0f)) return true;
+                            }
+                        }
+                        return false;
+                    };
                     for (const auto& gp : batch) {
                         float gx = DecompressCoord(gp.currentX);
                         float gy = DecompressCoord(gp.currentY);
@@ -1071,9 +1084,9 @@ namespace {
                             uintptr_t swAddr = reinterpret_cast<uintptr_t>(thePaths) + static_cast<uintptr_t>(swNode) * 0x20u;
                             float sx = 0.0f, sy = 0.0f, sz = 0.0f;
                             if (SafeReadMemory(swAddr, sx) && SafeReadMemory(swAddr + 4, sy) && SafeReadMemory(swAddr + 8, sz)) {
-                                // Never pop 2D->3D peds into thin air right in front of the player (< 45m); spawn in outer ring only
+                                // Never pop 2D->3D peds into thin air right in front of the player (< 45m) or stack on an existing ped
                                 float sdx = sx - camX, sdy = sy - camY;
-                                if ((sdx * sdx + sdy * sdy) < (45.0f * 45.0f) || std::abs(sz - camZ) > 12.0f) {
+                                if ((sdx * sdx + sdy * sdy) < (45.0f * 45.0f) || std::abs(sz - camZ) > 12.0f || isSpotOccupied(sx, sy)) {
                                     continue;
                                 }
 
@@ -1106,6 +1119,20 @@ namespace {
                                     void* pNew = Hooked_AddPed(pedType, modelId, coors);
                                     if (pNew != nullptr) {
                                         g_reconstituted3DSpawned++;
+                                        // Give reconstituted ped a safe FootpathDB walk objective so it doesn't stand frozen (state=1, obj=0)
+                                        auto& fpdb = LibertyLifeCore::Instance().GetFootpathDB();
+                                        const FootpathNode* fn = fpdb.GetNode(swNode);
+                                        if (fn) {
+                                            for (const auto& edge : fn->edges) {
+                                                if (edge.type == LINK_SIDEWALK) {
+                                                    const FootpathNode* dst = fpdb.GetNode(edge.targetNodeId);
+                                                    if (dst) {
+                                                        g_pendingObjectives.push_back({ pNew, GTA3Engine::OBJECTIVE_GOTO_AREA_ON_FOOT, Vec3{ dst->x, dst->y, dst->z } });
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
 #ifndef LIBERTYLIFE_NO_TELEMETRY
                                         std::ostringstream soss;
                                         soss << "[SPAWN_3D] ptr=0x" << std::hex << reinterpret_cast<uintptr_t>(pNew) << std::dec
@@ -1417,12 +1444,15 @@ namespace {
                 int32_t pedState = 0;
                 float px = 0.0f, py = 0.0f;
                 if (inPoolBounds && (g_cachedCamX != 0.0f || g_cachedCamY != 0.0f) &&
-                    SafeReadMemory(base + CPED_OFFSET_FLAGS_15A, flags15A) && (flags15A & 0x80) == 0 && // Allow already-faded-out peds to despawn
+                    SafeReadMemory(base + CPED_OFFSET_FLAGS_15A, flags15A) &&
                     SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVehicle) && inVehicle == 0 &&
                     SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) && IsCurbSafePedType(pedType) &&
                     SafeReadMemory(base + CPED_OFFSET_PED_STATE, pedState) && pedState != 0x30 && pedState != 0x31 &&
                     SafeReadMemory(base + CPED_OFFSET_POS, px) && SafeReadMemory(base + CPED_OFFSET_POS + 4, py)) {
                     if (GTA3Engine::ShouldRetainPedIn360Radius(px - g_cachedCamX, py - g_cachedCamY, g_cachedOccupiedPedSlots)) {
+                        if ((flags15A & 0x80) != 0) {
+                            SafeWriteData(base + CPED_OFFSET_FLAGS_15A, static_cast<uint8_t>(flags15A & 0x7F)); // Cancel fade-out flag
+                        }
                         g_behindCamRetained++;
                         return; // Keep alive behind camera inside 360° 115m bubble!
                     }

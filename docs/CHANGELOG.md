@@ -25,6 +25,7 @@
 - **`BUG-019`:** Snapped 2D→3D reconstituted ped spawns to `groundZ + 1.05f` via downward `ProcessLineOfSight` and restricted spawns to the `>= 45m` outer ring so peds never spawn knee-deep or pop into thin air close to the camera.
 - **Gangster Spawn Throttling:** Reduced gang share in `SelectPedArchetype` (`Saint Mark's`, `Chinatown`, `Hepburn Heights`, `Torrington`/`Bedford Point`) to `10%`, and converted `85%` of GTA III `AddToPopulation` (`0x004F521C`) on-foot gang spawns (`pedType 7..15`) into civilians in `Hooked_AddPed` (`GangsToCiv` telemetry) so hostile gang districts stay enterable.
 - **`BUG-020`:** Prevented `EvaluateLivePedWhiskers` from steering peds `30°` outward toward the road when avoiding sidewalk buildings/lampposts, and widened `ProjectCurbSafeVelocity` mid-block radius to `25m` (`625.0f`).
+- **`BUG-021` & `BUG-022`:** Fixed stacked mid-air/frozen 2D→3D spawns (`1/500ms` rate limit, `8m` occupancy guard, immediate `LINK_SIDEWALK` walk objective) and fixed `Hooked_RemovePed` `f15a=0x80` fade-out bypass so alive behind-camera peds persist inside the `115m` 360° bubble.
 
 ---
 
