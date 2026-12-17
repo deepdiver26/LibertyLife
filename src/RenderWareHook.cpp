@@ -212,14 +212,19 @@ namespace {
     bool g_gameProcessHooked = false;
     uint64_t g_mainThreadTicks = 0;
     uint64_t g_realLosRaycasts = 0;
+    uint64_t g_realLosSteers = 0;
     uint64_t g_sidewalkSnaps = 0;
+    uint64_t g_reconstituted3DSpawned = 0;
     const char* g_mainStage = "IDLE";
 
     struct PendingObjectivePed {
         void* pPed;
+        int objective;
         Vec3 dest;
     };
     std::vector<PendingObjectivePed> g_pendingObjectives;
+    std::vector<GhostPedestrian16> g_pendingGhostSpawns;
+    std::mutex g_ghostSpawnMutex;
     constexpr uintptr_t CPED_OFFSET_POS        = 0x34;  // CPlaceable::m_matrix.pos
     constexpr uintptr_t CPED_OFFSET_MOVESPEED  = 0x78;  // CPhysical::m_vecMoveSpeed
     constexpr uintptr_t CPED_OFFSET_IN_VEHICLE = 0x314; // CPed::m_bInVehicle
@@ -231,6 +236,21 @@ namespace {
     bool g_evasiveDiveHooked = false;
     uint64_t g_evasiveDivesBlocked = 0;
     uint64_t g_curbClampsApplied = 0;
+
+    using SetEvasiveStepFn = void(__thiscall*)(void* pPed, void* reason, uint8_t onlyRandomJump, void* pDir);
+    SetEvasiveStepFn g_origSetEvasiveStep = nullptr;
+    bool g_evasiveStepHooked = false;
+
+    using ApplyMoveSpeedFn = void(__thiscall*)(void* pPhysical);
+    ApplyMoveSpeedFn g_origApplyMoveSpeed = nullptr;
+    bool g_applyMoveSpeedHooked = false;
+
+    uintptr_t g_pedPoolObjectsBase = 0;
+    uintptr_t g_pedPoolObjectsEnd  = 0;
+    float     g_cachedCamX = 0.0f;
+    float     g_cachedCamY = 0.0f;
+    float     g_weatherDensityMult = 1.0f;
+    float     g_weatherWalkMult    = 1.0f;
 
     using PossiblyRemoveVehFn = void(__cdecl*)(void* pVehicle);
     PossiblyRemoveVehFn g_origPossiblyRemoveVeh = nullptr;
@@ -434,56 +454,191 @@ namespace {
                SafeReadMemory(swAddr, swX) && SafeReadMemory(swAddr + 4, swY);
     }
 
+    bool TryShouldBlockEvasiveManeuver(void* pPed, void* reason) {
+        if (!pPed) return false;
+        uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
+        uint8_t inVehicle = 1;
+        int32_t pedType = -1;
+        float px = 0.0f, py = 0.0f, pz = 0.0f;
+
+        if (!SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVehicle) || inVehicle != 0 ||
+            !SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) || pedType < 4 || pedType > 15 ||
+            !SafeReadMemory(base + CPED_OFFSET_POS, px) ||
+            !SafeReadMemory(base + CPED_OFFSET_POS + 4, py) ||
+            !SafeReadMemory(base + CPED_OFFSET_POS + 8, pz)) {
+            return false;
+        }
+        auto& core = LibertyLifeCore::Instance();
+        if (core.GetDistricts().IsPointInCrosswalkGate(px, py, pz)) {
+            return false;
+        }
+        float roadX = 0.0f, roadY = 0.0f, swX = 0.0f, swY = 0.0f;
+        if (!TryGetNearestRoadAndSidewalkXY(px, py, pz, 25.0f, roadX, roadY, swX, swY)) {
+            return false;
+        }
+        float dxR = roadX - px, dyR = roadY - py;
+        float dxS = swX - px, dyS = swY - py;
+        float distRoadSq = dxR * dxR + dyR * dyR;
+        float distSwSq   = dxS * dxS + dyS * dyS;
+
+        bool threatOnSidewalkSide = false;
+        float rx = 0.0f, ry = 0.0f;
+        if (reason != nullptr &&
+            SafeReadMemory(reinterpret_cast<uintptr_t>(reason) + CPED_OFFSET_POS, rx) &&
+            SafeReadMemory(reinterpret_cast<uintptr_t>(reason) + CPED_OFFSET_POS + 4, ry)) {
+            float awayX = px - rx, awayY = py - ry;
+            threatOnSidewalkSide = (awayX * dxR + awayY * dyR) > 0.0f;
+        }
+
+        if (distRoadSq < 144.0f && (distSwSq <= distRoadSq || threatOnSidewalkSide)) {
+            float len = std::sqrt(distSwSq);
+            if (len > 0.05f) {
+                SafeWriteData(base + CPED_OFFSET_MOVESPEED,     (dxS / len) * 0.04f);
+                SafeWriteData(base + CPED_OFFSET_MOVESPEED + 4, (dyS / len) * 0.04f);
+            }
+            g_evasiveDivesBlocked++;
+            return true;
+        }
+        return false;
+    }
+
     void __fastcall Hooked_SetEvasiveDive(void* pPed, void* /*edx*/, void* reason, uint8_t onlyRandomJump) {
-        if (pPed != nullptr) {
-            uintptr_t base = reinterpret_cast<uintptr_t>(pPed);
-            uint8_t inVehicle = 1;
-            int32_t pedType = -1;
-            float px = 0.0f, py = 0.0f, pz = 0.0f;
+        if (TryShouldBlockEvasiveManeuver(pPed, reason)) {
+            return;
+        }
+        if (g_origSetEvasiveDive) {
+            g_origSetEvasiveDive(pPed, reason, onlyRandomJump);
+        }
+    }
 
-            if (SafeReadMemory(base + CPED_OFFSET_IN_VEHICLE, inVehicle) && inVehicle == 0 &&
-                SafeReadMemory(base + CPED_OFFSET_PED_TYPE, pedType) && (pedType >= 4 && pedType <= 15) &&
-                SafeReadMemory(base + CPED_OFFSET_POS, px) &&
-                SafeReadMemory(base + CPED_OFFSET_POS + 4, py) &&
-                SafeReadMemory(base + CPED_OFFSET_POS + 8, pz)) {
-                auto& core = LibertyLifeCore::Instance();
-                if (!core.GetDistricts().IsPointInCrosswalkGate(px, py, pz)) {
-                    float roadX = 0.0f, roadY = 0.0f, swX = 0.0f, swY = 0.0f;
-                    if (TryGetNearestRoadAndSidewalkXY(px, py, pz, 25.0f, roadX, roadY, swX, swY)) {
-                        float dxR = roadX - px, dyR = roadY - py;
-                        float dxS = swX - px, dyS = swY - py;
-                        float distRoadSq = dxR * dxR + dyR * dyR;
-                        float distSwSq   = dxS * dxS + dyS * dyS;
+    void __fastcall Hooked_SetEvasiveStep(void* pPed, void* /*edx*/, void* reason, uint8_t onlyRandomJump, void* pDir) {
+        if (TryShouldBlockEvasiveManeuver(pPed, reason)) {
+            return;
+        }
+        if (g_origSetEvasiveStep) {
+            g_origSetEvasiveStep(pPed, reason, onlyRandomJump, pDir);
+        }
+    }
 
-                        // Check if threat is on sidewalk side (pushing ped into road) and ped is not already mid-road
-                        bool threatOnSidewalkSide = false;
-                        float rx = 0.0f, ry = 0.0f;
-                        if (reason != nullptr &&
-                            SafeReadMemory(reinterpret_cast<uintptr_t>(reason) + CPED_OFFSET_POS, rx) &&
-                            SafeReadMemory(reinterpret_cast<uintptr_t>(reason) + CPED_OFFSET_POS + 4, ry)) {
-                            // If threat -> ped vector points toward road, dive would push ped into road
-                            float awayX = px - rx, awayY = py - ry;
-                            threatOnSidewalkSide = (awayX * dxR + awayY * dyR) > 0.0f;
-                        }
+    void InstallSetEvasiveStepHook() {
+        if (g_evasiveStepHooked || !g_isVersion11) return;
+        uintptr_t targetAddr = GTA3Engine::ADDR_SET_EVASIVE_STEP_V11;
+        BYTE pro[7] = {};
+        for (int i = 0; i < 7; ++i) {
+            if (!SafeReadMemory(targetAddr + i, pro[i])) return;
+        }
+        // Verify 7-byte prologue: 53 56 55 8B 74 24 10
+        if (pro[0] != 0x53 || pro[1] != 0x56 || pro[2] != 0x55 || pro[3] != 0x8B || pro[4] != 0x74) return;
 
-                        if (distRoadSq < 144.0f && (distSwSq <= distRoadSq || threatOnSidewalkSide)) {
-                            // Cancel road-bound panic dive and steer inward toward sidewalk
-                            float len = std::sqrt(distSwSq);
-                            if (len > 0.05f) {
-                                float vx = (dxS / len) * 0.04f;
-                                float vy = (dyS / len) * 0.04f;
-                                SafeWriteData(base + CPED_OFFSET_MOVESPEED, vx);
-                                SafeWriteData(base + CPED_OFFSET_MOVESPEED + 4, vy);
+        BYTE* tramp = AllocTrampoline(24);
+        if (!tramp) return;
+        std::memcpy(tramp, reinterpret_cast<void*>(targetAddr), 7);
+        tramp[7] = 0xE9;
+        int32_t jmpBackRel = static_cast<int32_t>((targetAddr + 7) - (reinterpret_cast<uintptr_t>(tramp) + 12));
+        std::memcpy(&tramp[8], &jmpBackRel, 4);
+        FlushInstructionCache(GetCurrentProcess(), tramp, 16);
+        g_origSetEvasiveStep = reinterpret_cast<SetEvasiveStepFn>(static_cast<void*>(tramp));
+
+        if (PatchDetourJump(targetAddr, reinterpret_cast<void*>(&Hooked_SetEvasiveStep), 7)) {
+            g_evasiveStepHooked = true;
+        }
+    }
+
+    struct CurbNodeCacheEntry {
+        uintptr_t ped = 0;
+        float px = 0.0f, py = 0.0f;
+        float roadX = 0.0f, roadY = 0.0f, swX = 0.0f, swY = 0.0f;
+        bool valid = false;
+    };
+    CurbNodeCacheEntry g_curbNodeCache[160] = {};
+
+    void __fastcall Hooked_ApplyMoveSpeed(void* pPhysical, void* /*edx*/) {
+        uintptr_t addr = reinterpret_cast<uintptr_t>(pPhysical);
+        if (g_pedPoolObjectsBase != 0 && addr >= g_pedPoolObjectsBase && addr < g_pedPoolObjectsEnd) {
+            uintptr_t offset = addr - g_pedPoolObjectsBase;
+            if ((offset % CPED_STRIDE) == 0) {
+                size_t slot = static_cast<size_t>(offset / CPED_STRIDE);
+                uint8_t inVehicle = 1;
+                int32_t pedType = -1;
+                if (SafeReadMemory(addr + CPED_OFFSET_IN_VEHICLE, inVehicle) && inVehicle == 0 &&
+                    SafeReadMemory(addr + CPED_OFFSET_PED_TYPE, pedType) && pedType >= 4 && pedType <= 15) {
+                    float px = 0.0f, py = 0.0f, pz = 0.0f;
+                    float vx = 0.0f, vy = 0.0f;
+                    if (SafeReadMemory(addr + CPED_OFFSET_POS, px) &&
+                        SafeReadMemory(addr + CPED_OFFSET_POS + 4, py) &&
+                        SafeReadMemory(addr + CPED_OFFSET_POS + 8, pz) &&
+                        SafeReadMemory(addr + CPED_OFFSET_MOVESPEED, vx) &&
+                        SafeReadMemory(addr + CPED_OFFSET_MOVESPEED + 4, vy) &&
+                        std::isfinite(px) && std::isfinite(py) && std::isfinite(vx) && std::isfinite(vy)) {
+                        float dxCam = px - g_cachedCamX, dyCam = py - g_cachedCamY;
+                        float speedSq = vx * vx + vy * vy;
+                        if ((dxCam * dxCam + dyCam * dyCam) <= 3600.0f && speedSq >= 0.0001f && speedSq <= 4.0f) {
+                            // Weather hurry-up speed boost during rain
+                            if (g_weatherWalkMult > 1.05f && speedSq < 0.09f) {
+                                vx *= g_weatherWalkMult;
+                                vy *= g_weatherWalkMult;
+                                SafeWriteData(addr + CPED_OFFSET_MOVESPEED, vx);
+                                SafeWriteData(addr + CPED_OFFSET_MOVESPEED + 4, vy);
                             }
-                            g_evasiveDivesBlocked++;
-                            return;
+
+                            const auto& districts = LibertyLifeCore::Instance().GetDistricts();
+                            if (!districts.IsPointInCrosswalkGate(px, py, pz)) {
+                                CurbNodeCacheEntry& entry = g_curbNodeCache[slot % 160];
+                                float roadX = 0.0f, roadY = 0.0f, swX = 0.0f, swY = 0.0f;
+                                bool haveNodes = false;
+                                if (entry.valid && entry.ped == addr) {
+                                    float mdx = px - entry.px, mdy = py - entry.py;
+                                    if ((mdx * mdx + mdy * mdy) < 1.0f) {
+                                        roadX = entry.roadX; roadY = entry.roadY;
+                                        swX = entry.swX; swY = entry.swY;
+                                        haveNodes = true;
+                                    }
+                                }
+                                if (!haveNodes && TryGetNearestRoadAndSidewalkXY(px, py, pz, 20.0f, roadX, roadY, swX, swY)) {
+                                    entry = { addr, px, py, roadX, roadY, swX, swY, true };
+                                    haveNodes = true;
+                                }
+                                if (haveNodes) {
+                                    float outVx = vx, outVy = vy;
+                                    if (SpatialDistrictManager::ProjectCurbSafeVelocity(
+                                            px, py, vx, vy, roadX, roadY, swX, swY, false, outVx, outVy)) {
+                                        SafeWriteData(addr + CPED_OFFSET_MOVESPEED, outVx);
+                                        SafeWriteData(addr + CPED_OFFSET_MOVESPEED + 4, outVy);
+                                        g_curbClampsApplied++;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        if (g_origSetEvasiveDive) {
-            g_origSetEvasiveDive(pPed, reason, onlyRandomJump);
+        if (g_origApplyMoveSpeed) {
+            g_origApplyMoveSpeed(pPhysical);
+        }
+    }
+
+    void InstallApplyMoveSpeedHook() {
+        if (g_applyMoveSpeedHooked || !g_isVersion11) return;
+        uintptr_t targetAddr = GTA3Engine::ADDR_APPLY_MOVESPEED_V11;
+        BYTE pro[9] = {};
+        for (int i = 0; i < 9; ++i) {
+            if (!SafeReadMemory(targetAddr + i, pro[i])) return;
+        }
+        // Verify 9-byte prologue: D9 41 78 D8 0D 68 2D 8E 00
+        if (pro[0] != 0xD9 || pro[1] != 0x41 || pro[2] != 0x78 || pro[3] != 0xD8 || pro[4] != 0x0D) return;
+
+        BYTE* tramp = AllocTrampoline(24);
+        if (!tramp) return;
+        std::memcpy(tramp, reinterpret_cast<void*>(targetAddr), 9);
+        tramp[9] = 0xE9;
+        int32_t jmpBackRel = static_cast<int32_t>((targetAddr + 9) - (reinterpret_cast<uintptr_t>(tramp) + 14));
+        std::memcpy(&tramp[10], &jmpBackRel, 4);
+        FlushInstructionCache(GetCurrentProcess(), tramp, 16);
+        g_origApplyMoveSpeed = reinterpret_cast<ApplyMoveSpeedFn>(static_cast<void*>(tramp));
+
+        if (PatchDetourJump(targetAddr, reinterpret_cast<void*>(&Hooked_ApplyMoveSpeed), 9)) {
+            g_applyMoveSpeedHooked = true;
         }
     }
 
@@ -514,7 +669,7 @@ namespace {
         }
     }
 
-    void FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY);
+    bool FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY, float& outSteerX, float& outSteerY);
 
     // Curb-Safe Road Block Zone enforcement for active on-foot ambient peds (with 1.0m spatial cache)
     void EnforceCurbSafePedPool(float camX, float camY, bool fireWhiskers) {
@@ -576,11 +731,18 @@ namespace {
             float speedSq = vx * vx + vy * vy;
             if (speedSq < 0.0001f || speedSq > 4.0f) continue; // Skip stationary or uninitialized/extreme velocities
 
-            // Fire real +-30 deg LOS whiskers from actual walking 3D pedestrians along their heading (10 Hz)
+            // Fire real +-30 deg LOS whiskers from actual walking 3D pedestrians & steer away from obstacles (10 Hz)
             if (fireWhiskers && whiskerProbesThisTick < 4) {
                 g_mainStage = "CURB_WHISKER";
-                float invSpd = 1.0f / std::sqrt(speedSq);
-                FireMainThreadWhiskers(Vec3{ px, py, pz }, vx * invSpd, vy * invSpd);
+                float spd = std::sqrt(speedSq);
+                float invSpd = 1.0f / spd;
+                float steerX = 0.0f, steerY = 0.0f;
+                if (FireMainThreadWhiskers(Vec3{ px, py, pz }, vx * invSpd, vy * invSpd, steerX, steerY)) {
+                    vx = steerX * spd;
+                    vy = steerY * spd;
+                    SafeWriteData(ped + CPED_OFFSET_MOVESPEED, vx);
+                    SafeWriteData(ped + CPED_OFFSET_MOVESPEED + 4, vy);
+                }
                 whiskerProbesThisTick++;
             }
 
@@ -618,11 +780,13 @@ namespace {
         }
     }
 
-    // Fires real CWorld::ProcessLineOfSight +-30 degree whisker rays on the main thread
-    void FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY) {
+    // Fires real CWorld::ProcessLineOfSight +-30 deg whisker rays and steers away from blocked side
+    bool FireMainThreadWhiskers(const Vec3& origin, float dirX, float dirY, float& outSteerX, float& outSteerY) {
+        outSteerX = dirX;
+        outSteerY = dirY;
         if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z) ||
             !std::isfinite(dirX) || !std::isfinite(dirY)) {
-            return;
+            return false;
         }
         auto losFn = reinterpret_cast<ProcessLosFn>(g_isVersion11 ? GTA3Engine::ADDR_PROCESS_LOS_V11 : GTA3Engine::ADDR_PROCESS_LOS_V10);
         constexpr float RANGE = 3.0f;
@@ -635,9 +799,58 @@ namespace {
 
         BYTE colBuf[128] = {};
         void* hitEnt = nullptr;
-        losFn(rayStart, leftTarget, colBuf, hitEnt, true, true, false, true, false, false, false);
-        losFn(rayStart, rightTarget, colBuf, hitEnt, true, true, false, true, false, false, false);
+        bool leftHit  = losFn(rayStart, leftTarget,  colBuf, hitEnt, true, true, false, true, false, false, false);
+        bool rightHit = losFn(rayStart, rightTarget, colBuf, hitEnt, true, true, false, true, false, false, false);
         g_realLosRaycasts += 2;
+
+        if (leftHit != rightHit) {
+            // Turn 30 deg toward the clear side
+            float sinTurn = leftHit ? -SIN30 : SIN30;
+            outSteerX = dirX * COS30 - dirY * sinTurn;
+            outSteerY = dirX * sinTurn + dirY * COS30;
+            g_realLosSteers++;
+            return true;
+        }
+        return false;
+    }
+
+    void RefreshPedPoolBounds() {
+        uintptr_t poolPtrAddr = g_isVersion11 ? GTA3Engine::ADDR_PED_POOL_V11 : GTA3Engine::ADDR_PED_POOL_V10;
+        uintptr_t poolPtr = 0;
+        if (!SafeReadMemory(poolPtrAddr, poolPtr) || poolPtr == 0) return;
+        uintptr_t objectsBase = 0;
+        int32_t poolSize = 0;
+        if (SafeReadMemory(poolPtr + 0x0, objectsBase) && objectsBase != 0 &&
+            SafeReadMemory(poolPtr + 0x8, poolSize) && poolSize > 0 && poolSize <= 512) {
+            g_pedPoolObjectsBase = objectsBase;
+            g_pedPoolObjectsEnd  = objectsBase + static_cast<uintptr_t>(poolSize) * CPED_STRIDE;
+        }
+        float cx = 0.0f, cy = 0.0f;
+        if (SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, cx) && SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, cy) &&
+            (cx != 0.0f || cy != 0.0f)) {
+            g_cachedCamX = cx;
+            g_cachedCamY = cy;
+        }
+    }
+
+    uint32_t CountOccupiedPedPoolSlots() {
+        uintptr_t poolPtrAddr = g_isVersion11 ? GTA3Engine::ADDR_PED_POOL_V11 : GTA3Engine::ADDR_PED_POOL_V10;
+        uintptr_t poolPtr = 0;
+        if (!SafeReadMemory(poolPtrAddr, poolPtr) || poolPtr == 0) return 999;
+        uintptr_t byteMapBase = 0;
+        int32_t poolSize = 0;
+        if (!SafeReadMemory(poolPtr + 0x4, byteMapBase) || byteMapBase == 0 ||
+            !SafeReadMemory(poolPtr + 0x8, poolSize) || poolSize <= 0 || poolSize > 512) {
+            return 999;
+        }
+        uint32_t used = 0;
+        for (int32_t i = 0; i < poolSize; ++i) {
+            uint8_t flags = 0x80;
+            if (SafeReadMemory(byteMapBase + static_cast<uintptr_t>(i), flags) && (flags & 0x80) == 0) {
+                ++used;
+            }
+        }
+        return used;
     }
 
     void InstallRemovePedHook();
@@ -646,16 +859,7 @@ namespace {
     void InstallVehicleGuardHook();
 
     void __cdecl Hooked_GameProcess() {
-        // Pre-physics curb-safe velocity clamp so m_vecMoveSpeed is overridden before CGame::Process integrates positions
-        if (g_mainThreadTicks >= 2) {
-            float frameCamX = 0.0f, frameCamY = 0.0f;
-            if (SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, frameCamX) &&
-                SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, frameCamY) &&
-                (frameCamX != 0.0f || frameCamY != 0.0f)) {
-                g_mainStage = "CURB_POOL_PRE";
-                EnforceCurbSafePedPool(frameCamX, frameCamY, false);
-            }
-        }
+        RefreshPedPoolBounds();
 
         g_mainStage = "ORIG_GAME_PROCESS";
         if (g_origGameProcess) {
@@ -668,6 +872,8 @@ namespace {
             if (!g_removePedHooked) InstallRemovePedHook();
             if (!g_addPedHooked) InstallAddPedHook();
             if (!g_evasiveDiveHooked) InstallSetEvasiveDiveHook();
+            if (!g_evasiveStepHooked) InstallSetEvasiveStepHook();
+            if (!g_applyMoveSpeedHooked) InstallApplyMoveSpeedHook();
             if (!g_vehicleGuardHooked) InstallVehicleGuardHook();
             if (!g_chooseCarModelHooked) InstallChooseCarModelHook();
         }
@@ -683,21 +889,11 @@ namespace {
                 if (item.pPed != nullptr &&
                     SafeReadMemory(reinterpret_cast<uintptr_t>(item.pPed) + CPED_OFFSET_IN_VEHICLE, inVehicle) &&
                     inVehicle == 0) {
-                    setObj(item.pPed, GTA3Engine::OBJECTIVE_GOTO_AREA_ON_FOOT, item.dest);
+                    setObj(item.pPed, item.objective, item.dest);
                     g_addPedObjectivesSet++;
                 }
             }
             g_pendingObjectives.clear();
-        }
-
-        // Per-frame curb-safe velocity clamp so CPed::ProcessControl cannot push peds onto roadbed
-        float frameCamX = 0.0f, frameCamY = 0.0f;
-        if (SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, frameCamX) &&
-            SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, frameCamY) &&
-            (frameCamX != 0.0f || frameCamY != 0.0f)) {
-            g_mainStage = "CURB_POOL_ENTER";
-            EnforceCurbSafePedPool(frameCamX, frameCamY, false);
-            g_mainStage = "CURB_POOL_EXIT";
         }
 
         // Main-thread 10 Hz simulation bridge (100 ms throttle)
@@ -722,6 +918,39 @@ namespace {
                 g_mainStage = "CURB_POOL_ENTER";
                 EnforceCurbSafePedPool(camX, camY, true);
                 SyncLive3DBuses(camX, camY);
+
+                // Materialize up to 2 reconstituted 2D->3D ghost peds safely onto sidewalk nodes (if ped pool has headroom)
+                if (g_mainThreadTicks >= 5 && g_addPedHooked && g_origAddPed != nullptr &&
+                    CountOccupiedPedPoolSlots() < 115) {
+                    std::vector<GhostPedestrian16> batch;
+                    {
+                        std::lock_guard<std::mutex> slock(g_ghostSpawnMutex);
+                        size_t take = (std::min)(g_pendingGhostSpawns.size(), size_t(2));
+                        if (take > 0) {
+                            batch.assign(g_pendingGhostSpawns.begin(), g_pendingGhostSpawns.begin() + take);
+                            g_pendingGhostSpawns.erase(g_pendingGhostSpawns.begin(), g_pendingGhostSpawns.begin() + take);
+                        }
+                    }
+                    for (const auto& gp : batch) {
+                        float gx = DecompressCoord(gp.currentX);
+                        float gy = DecompressCoord(gp.currentY);
+                        int swNode = findNode(thePaths, Vec3{ gx, gy, camZ }, 1, 45.0f, false, false);
+                        if (swNode >= 0 && swNode < 4930) {
+                            uintptr_t swAddr = reinterpret_cast<uintptr_t>(thePaths) + static_cast<uintptr_t>(swNode) * 0x20u;
+                            float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+                            if (SafeReadMemory(swAddr, sx) && SafeReadMemory(swAddr + 4, sy) && SafeReadMemory(swAddr + 8, sz)) {
+                                uint32_t modelId = (gp.archetypeID == ARCHETYPE_CIVILIAN_FEMALE || gp.archetypeID == ARCHETYPE_NIGHTCLUBBER) ? 10 : 7;
+                                int pedType = (modelId == 10) ? 5 : 4;
+                                if (IsModelLoadedInStreaming(modelId)) {
+                                    float coors[3] = { sx, sy, sz + 0.5f };
+                                    if (g_origAddPed(pedType, modelId, coors) != nullptr) {
+                                        g_reconstituted3DSpawned++;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 g_mainStage = "CURB_POOL_EXIT";
 
                 // Render F9 Telemetry HUD in-game only after user presses F9 (never auto-flash on load)
@@ -910,35 +1139,40 @@ namespace {
 
         void* pSpawnedPed = g_origAddPed ? g_origAddPed(pedType, modelIndex, coors) : nullptr;
 
-        // 65% Working Class get steered to their scheduled destination hub (deferred to next frame to skip car drivers)
+        // 65% Working Class get steered to their scheduled destination hub (or cluster at nightlife hubs at night)
         if (pSpawnedPed != nullptr && isAmbientCiv && (seq % 100) < 65) {
             if (g_pendingObjectives.size() < 256) {
                 Vec3 dest = ResolveScheduledDestination(island, phase, seq);
+                int objType = GTA3Engine::OBJECTIVE_GOTO_AREA_ON_FOOT;
                 float px = 0.0f, py = 0.0f, pz = 0.0f;
                 uintptr_t pedBase = reinterpret_cast<uintptr_t>(pSpawnedPed);
-                // Prevent mid-block road crossings: snap objective to a same-side sidewalk node unless at a crosswalk
                 if (SafeReadMemory(pedBase + CPED_OFFSET_POS, px) &&
                     SafeReadMemory(pedBase + CPED_OFFSET_POS + 4, py) &&
-                    SafeReadMemory(pedBase + CPED_OFFSET_POS + 8, pz) &&
-                    !LibertyLifeCore::Instance().GetDistricts().IsPointInCrosswalkGate(px, py, pz)) {
-                    float dx = dest.x - px, dy = dest.y - py;
-                    float lenSq = dx * dx + dy * dy;
-                    if (lenSq > 1.0f) {
-                        float invLen = 1.0f / std::sqrt(lenSq);
-                        Vec3 probe{ px + dx * invLen * 18.0f, py + dy * invLen * 18.0f, pz };
-                        void* thePaths = reinterpret_cast<void*>(g_isVersion11 ? GTA3Engine::ADDR_THE_PATHS_V11 : GTA3Engine::ADDR_THE_PATHS_V10);
-                        auto findNode = reinterpret_cast<FindNodeClosestFn>(GTA3Engine::ADDR_FIND_NODE_CLOSEST);
-                        int swIdx = findNode(thePaths, probe, 1, 30.0f, false, false);
-                        if (swIdx >= 0 && swIdx < 4930) {
-                            uintptr_t swAddr = reinterpret_cast<uintptr_t>(thePaths) + static_cast<uintptr_t>(swIdx) * 0x20u;
-                            float nx = 0.0f, ny = 0.0f, nz = 0.0f;
-                            if (SafeReadMemory(swAddr, nx) && SafeReadMemory(swAddr + 4, ny) && SafeReadMemory(swAddr + 8, nz)) {
-                                dest = Vec3{ nx, ny, nz };
+                    SafeReadMemory(pedBase + CPED_OFFSET_POS + 8, pz)) {
+                    if (LibertyLifeCore::Instance().GetCityEvents().IsInNightlifeClusterZone(px, py, island, phase)) {
+                        objType = 1; // OBJECTIVE_WAIT_ON_FOOT: loiter/cluster outside clubs & diners
+                        dest = Vec3{ px, py, pz };
+                    } else if (!LibertyLifeCore::Instance().GetDistricts().IsPointInCrosswalkGate(px, py, pz)) {
+                        // Prevent mid-block road crossings: snap objective to a same-side sidewalk node
+                        float dx = dest.x - px, dy = dest.y - py;
+                        float lenSq = dx * dx + dy * dy;
+                        if (lenSq > 1.0f) {
+                            float invLen = 1.0f / std::sqrt(lenSq);
+                            Vec3 probe{ px + dx * invLen * 18.0f, py + dy * invLen * 18.0f, pz };
+                            void* thePaths = reinterpret_cast<void*>(g_isVersion11 ? GTA3Engine::ADDR_THE_PATHS_V11 : GTA3Engine::ADDR_THE_PATHS_V10);
+                            auto findNode = reinterpret_cast<FindNodeClosestFn>(GTA3Engine::ADDR_FIND_NODE_CLOSEST);
+                            int swIdx = findNode(thePaths, probe, 1, 30.0f, false, false);
+                            if (swIdx >= 0 && swIdx < 4930) {
+                                uintptr_t swAddr = reinterpret_cast<uintptr_t>(thePaths) + static_cast<uintptr_t>(swIdx) * 0x20u;
+                                float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+                                if (SafeReadMemory(swAddr, nx) && SafeReadMemory(swAddr + 4, ny) && SafeReadMemory(swAddr + 8, nz)) {
+                                    dest = Vec3{ nx, ny, nz };
+                                }
                             }
                         }
                     }
                 }
-                g_pendingObjectives.push_back({ pSpawnedPed, dest });
+                g_pendingObjectives.push_back({ pSpawnedPed, objType, dest });
             }
         }
 
@@ -1173,7 +1407,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                 s_appliedOnce = true;
                 m_currentStreetName = streetName;
                 m_currentTargetStreetLoad = targetLoad;
-                ApplyDynamicPopulationCap(targetLoad, m_config.pedDensityMultiplier);
+                ApplyDynamicPopulationCap(targetLoad, m_config.pedDensityMultiplier * g_weatherDensityMult);
                 if (g_resolvedMaxPedsAddr != 0) {
                     // Only bootstrap CGame::Process from background thread; remaining detours install on main thread
                     InstallGameProcessHook();
@@ -1191,10 +1425,17 @@ void LibertyLifeCore::SyncLiveGameState() {
                 }
             }
 
-            // 95m / 115m Hysteresis bubble maintenance + 10 Hz reconstitution + heading-relative whisker evaluation
+            // 95m / 115m Hysteresis bubble maintenance + 10 Hz reconstitution -> queue up to 8 for main-thread 3D spawning
             size_t deallocatedThisTick = m_ghostPool.DeallocateBeyondHysteresis(camX, camY);
             std::vector<GhostPedestrian16> pedsToSpawn;
             size_t reconstitutedThisTick = m_ghostPool.CheckReconstitution(camX, camY, targetLoad, pedsToSpawn);
+            if (!pedsToSpawn.empty()) {
+                std::lock_guard<std::mutex> slock(g_ghostSpawnMutex);
+                for (const auto& gp : pedsToSpawn) {
+                    if (g_pendingGhostSpawns.size() >= 8) break;
+                    g_pendingGhostSpawns.push_back(gp);
+                }
+            }
             m_ghostPool.EvaluateWhiskerRaycasts(m_districtManager.GetWaypointsForIsland(m_activeIsland));
 
             // Persist 2DPedDB (~12.8 KB per-island binary + human-readable CSV) every 10s in both Dev and Release builds
@@ -1203,9 +1444,6 @@ void LibertyLifeCore::SyncLiveGameState() {
                 m_ghostPool.SaveToDB(GetIslandDBPath(m_baseDir, m_activeIsland), m_activeIsland);
                 m_ghostPool.SaveToDB(m_baseDir + "LibertyLife_2DPedDB.bin", m_activeIsland);
                 m_ghostPool.SaveToCSV(m_baseDir + "LibertyLife_2DPedDB.csv", m_activeIsland, &LookupDistrictName2D, &m_districtManager);
-#ifndef LIBERTYLIFE_NO_TELEMETRY
-    DebugMenu::Instance().Stop();
-#endif
             }
 
             // Update lock-free HUD snapshot cache for F9 overlay
@@ -1297,8 +1535,12 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << " (MainTicks=" << g_mainThreadTicks
                            << ", Stage=" << g_mainStage
                            << ", RealLOS=" << g_realLosRaycasts
+                           << ", Steers=" << g_realLosSteers
+                           << ", Spawned3D=" << g_reconstituted3DSpawned
                            << ", SidewalkSnaps=" << g_sidewalkSnaps << ")"
-                           << " | EvasiveDive=" << (g_evasiveDiveHooked ? "HOOKED" : "PENDING")
+                           << " | EvasiveDive/Step=" << (g_evasiveDiveHooked ? "HOOKED" : "PENDING")
+                           << "/" << (g_evasiveStepHooked ? "HOOKED" : "PENDING")
+                           << " | ApplyMoveSpeed=" << (g_applyMoveSpeedHooked ? "HOOKED" : "PENDING")
                            << " (DivesBlocked=" << g_evasiveDivesBlocked
                            << ", CurbClamps=" << g_curbClampsApplied << ")"
                            << " | VehicleGuard=" << (g_vehicleGuardHooked ? "HOOKED" : "PENDING")
@@ -1449,10 +1691,30 @@ void LibertyLifeCore::OnEngineTick(float deltaSeconds) {
                 }
             }
             break;
-        case DebugCommand::WEATHER_SUNNY:  s_debugWeather = WeatherType::SUNNY; break;
-        case DebugCommand::WEATHER_CLOUDY: s_debugWeather = WeatherType::CLOUDY; break;
-        case DebugCommand::WEATHER_RAINY:  s_debugWeather = WeatherType::RAINY; break;
-        case DebugCommand::WEATHER_FOGGY:  s_debugWeather = WeatherType::FOGGY; break;
+        case DebugCommand::WEATHER_SUNNY:
+            s_debugWeather = WeatherType::SUNNY;
+            g_weatherDensityMult = CityEventsManager::GetWeatherDensityMultiplier(s_debugWeather, 0.0f);
+            g_weatherWalkMult    = CityEventsManager::GetWeatherWalkSpeedMultiplier(s_debugWeather, 0.0f);
+            ApplyDynamicPopulationCap(m_currentTargetStreetLoad, m_config.pedDensityMultiplier * g_weatherDensityMult);
+            break;
+        case DebugCommand::WEATHER_CLOUDY:
+            s_debugWeather = WeatherType::CLOUDY;
+            g_weatherDensityMult = CityEventsManager::GetWeatherDensityMultiplier(s_debugWeather, 0.0f);
+            g_weatherWalkMult    = CityEventsManager::GetWeatherWalkSpeedMultiplier(s_debugWeather, 0.0f);
+            ApplyDynamicPopulationCap(m_currentTargetStreetLoad, m_config.pedDensityMultiplier * g_weatherDensityMult);
+            break;
+        case DebugCommand::WEATHER_RAINY:
+            s_debugWeather = WeatherType::RAINY;
+            g_weatherDensityMult = CityEventsManager::GetWeatherDensityMultiplier(s_debugWeather, 0.8f);
+            g_weatherWalkMult    = CityEventsManager::GetWeatherWalkSpeedMultiplier(s_debugWeather, 0.8f);
+            ApplyDynamicPopulationCap(m_currentTargetStreetLoad, m_config.pedDensityMultiplier * g_weatherDensityMult);
+            break;
+        case DebugCommand::WEATHER_FOGGY:
+            s_debugWeather = WeatherType::FOGGY;
+            g_weatherDensityMult = CityEventsManager::GetWeatherDensityMultiplier(s_debugWeather, 0.0f);
+            g_weatherWalkMult    = CityEventsManager::GetWeatherWalkSpeedMultiplier(s_debugWeather, 0.0f);
+            ApplyDynamicPopulationCap(m_currentTargetStreetLoad, m_config.pedDensityMultiplier * g_weatherDensityMult);
+            break;
         case DebugCommand::TRIGGER_LOTTERY:
             ExecuteLotteryTick();
             break;

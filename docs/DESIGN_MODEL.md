@@ -116,6 +116,8 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 | `CPopulation::AddPed` | `0x004F5280` | `0x004F5330` | 7-byte detour; swaps ambient on-foot ped models (`default.ide` / `CStreaming` checked) & queues Working Class objectives |
 | `CPopulation::RemovePed` | `0x004F56F0` | `0x004F57A0` | 5-byte detour; prunes pending objectives & captures despawning peds into 2D `GhostPedestrianPool` |
 | `CPed::SetEvasiveDive` | `0x004D33A0` | `0x004D3440` | 5-byte `__thiscall` detour; blocks road-bound panic dives and steers `pedType` `4..15` inward toward sidewalk |
+| `CPed::SetEvasiveStep` | `—` | `0x004D3870` | 7-byte `__thiscall` detour; blocks horn/car sidesteps into the roadbed for `pedType` `4..15` |
+| `CPhysical::ApplyMoveSpeed` | `—` | `0x00495BD0` | 9-byte `__thiscall` detour; applies weather speed & `12m` curb-safe velocity projection right before `pos += vel * dt` |
 | `CCarCtrl::PossiblyRemoveVehicle` | `0x00418430` | `0x00418430` | 5-byte detour; preserves player-owned (`+0x1F7 & 0x04`) and carjacked (`& 0x10`) vehicles within `250m` + active 3D buses within `115m` |
 | `CCarCtrl::ChooseModel` | `—` | `0x00417EC0` | Injects streamed `BUS` (`121`) into ambient traffic when active `BusRouteUnit` enters `95m` 3D bubble |
 | `CPed::SetObjective` | `0x004D8A90` | `0x004D8B30` | Assigns `OBJECTIVE_GOTO_AREA_ON_FOOT` (`21`) only when `m_bInVehicle` (`+0x314`) is `0` |
