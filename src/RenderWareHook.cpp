@@ -1085,7 +1085,7 @@ namespace {
 
                     GhostPedestrian16 ghost{};
                     ghost.archetypeID = (pedType == 5) ? ARCHETYPE_CIVILIAN_FEMALE : ARCHETYPE_CIVILIAN_MALE;
-                    scheduledModel = ArchetypeSpawner::ResolveScheduledModel(ghost, dist, phase);
+                    scheduledModel = ArchetypeSpawner::ResolveScheduledModel(ghost, dist, phase, static_cast<uint32_t>(seq));
                 }
 
                 // Only swap model if gender matches pedType (4=male, 5=female) and model is loaded

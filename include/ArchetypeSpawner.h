@@ -12,6 +12,6 @@ public:
     static int32_t GetGTA3ModelID(uint8_t archetypeID);
     static bool IsFemaleModel(int32_t modelId);
 
-    // Resolves the scheduled model ID for a reconstituted GhostPedestrian16
-    static int32_t ResolveScheduledModel(const GhostPedestrian16& ghost, DistrictID district, SchedulePhase phase);
+    // Resolves the scheduled model ID for a reconstituted GhostPedestrian16 (seed > 0 rotates varied pools)
+    static int32_t ResolveScheduledModel(const GhostPedestrian16& ghost, DistrictID district, SchedulePhase phase, uint32_t seed = 0);
 };
