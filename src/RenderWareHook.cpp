@@ -969,6 +969,28 @@ namespace {
                             uintptr_t swAddr = reinterpret_cast<uintptr_t>(thePaths) + static_cast<uintptr_t>(swNode) * 0x20u;
                             float sx = 0.0f, sy = 0.0f, sz = 0.0f;
                             if (SafeReadMemory(swAddr, sx) && SafeReadMemory(swAddr + 4, sy) && SafeReadMemory(swAddr + 8, sz)) {
+                                // Never pop 2D->3D peds into thin air right in front of the player (< 45m); spawn in outer ring only
+                                float sdx = sx - camX, sdy = sy - camY;
+                                if ((sdx * sdx + sdy * sdy) < (45.0f * 45.0f) || std::abs(sz - camZ) > 12.0f) {
+                                    continue;
+                                }
+
+                                // Snap exact sidewalk surface Z via downward ProcessLineOfSight + 1.05m ped center-of-mass offset
+                                float groundZ = sz;
+                                auto losFn = reinterpret_cast<ProcessLosFn>(
+                                    g_isVersion11 ? GTA3Engine::ADDR_PROCESS_LOS_V11 : GTA3Engine::ADDR_PROCESS_LOS_V10);
+                                BYTE colBuf[128] = {};
+                                void* hitEnt = nullptr;
+                                Vec3 rayTop{ sx, sy, sz + 3.0f };
+                                Vec3 rayBot{ sx, sy, sz - 3.0f };
+                                if (losFn(rayTop, rayBot, colBuf, hitEnt, true, false, false, true, false, false, false)) {
+                                    float hitZ = sz;
+                                    std::memcpy(&hitZ, colBuf + 8, sizeof(float)); // CColPoint::m_vecPoint.z (+0x08)
+                                    if (std::isfinite(hitZ) && std::abs(hitZ - sz) <= 3.0f) {
+                                        groundZ = hitZ;
+                                    }
+                                }
+
                                 // Verified default.ide: 34=female01 (CIVFEMALE), 7=male01 (CIVMALE) (never spawn Mafia 10 as pedType 5!)
                                 bool wantFemale = (gp.archetypeID == ARCHETYPE_CIVILIAN_FEMALE || gp.archetypeID == ARCHETYPE_NIGHTCLUBBER);
                                 uint32_t modelId = wantFemale ? 34u : 7u;
@@ -978,7 +1000,7 @@ namespace {
                                     pedType = 4;
                                 }
                                 if (IsModelLoadedInStreaming(modelId)) {
-                                    float coors[3] = { sx, sy, sz + 0.5f };
+                                    float coors[3] = { sx, sy, groundZ + 1.05f };
                                     if (Hooked_AddPed(pedType, modelId, coors) != nullptr) {
                                         g_reconstituted3DSpawned++;
                                     }
