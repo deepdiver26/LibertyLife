@@ -21,6 +21,7 @@ set(CORE_SOURCES
     src/AABBCorridor.cpp
     src/BusTransit.cpp
     src/CityEvents.cpp
+    src/DebugMenu.cpp
     src/Config.cpp
     src/OverDrive_Clamping.cpp
     src/OverDrive_Backup.cpp

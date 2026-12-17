@@ -3,6 +3,7 @@
 #include "../include/ProcessTelemetry.h"
 #include "../include/ArchetypeSpawner.h"
 #include "../include/OverDrive_VEH.h"
+#include "../include/DebugMenu.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <filesystem>
@@ -1037,6 +1038,7 @@ bool LibertyLifeCore::Initialize(HMODULE hModule) {
     m_districtManager.InitializeCrosswalkGates();
     m_busTransit.InitializeDefaultRoutes();
     m_cityEvents.Initialize();
+    DebugMenu::Instance().Start();
 
     size_t budgetTotal = m_config.island3DBudget + m_config.island2DBudget;
     size_t citizensToSeed = (budgetTotal > 0) ? budgetTotal : GhostPedestrianPool::ISLAND_TOTAL_BUDGET;
@@ -1058,6 +1060,7 @@ void LibertyLifeCore::Shutdown() {
     m_ghostPool.SaveToDB(GetIslandDBPath(m_baseDir, m_activeIsland), m_activeIsland);
     m_ghostPool.SaveToDB(m_baseDir + "LibertyLife_2DPedDB.bin", m_activeIsland);
     m_ghostPool.SaveToCSV(m_baseDir + "LibertyLife_2DPedDB.csv", m_activeIsland, &LookupDistrictName2D, &m_districtManager);
+    DebugMenu::Instance().Stop();
     m_initialized = false;
 }
 
@@ -1134,6 +1137,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                 m_ghostPool.SaveToDB(GetIslandDBPath(m_baseDir, m_activeIsland), m_activeIsland);
                 m_ghostPool.SaveToDB(m_baseDir + "LibertyLife_2DPedDB.bin", m_activeIsland);
                 m_ghostPool.SaveToCSV(m_baseDir + "LibertyLife_2DPedDB.csv", m_activeIsland, &LookupDistrictName2D, &m_districtManager);
+    DebugMenu::Instance().Stop();
             }
 
             // Update lock-free HUD snapshot cache for F9 overlay
@@ -1348,6 +1352,71 @@ void LibertyLifeCore::OnEngineTick(float deltaSeconds) {
     if (!m_initialized) return;
 
     TelemetryHUD::Instance().PollToggleKey();
+    DebugMenu::Instance().PollToggleKey();
+
+    static WeatherType s_debugWeather = WeatherType::SUNNY;
+    switch (DebugMenu::Instance().PopPendingCommand()) {
+        case DebugCommand::TIME_08_RUSH:
+            if (g_resolvedHoursAddr) SafeWriteData<uint8_t>(g_resolvedHoursAddr, 8);
+            if (g_resolvedMinutesAddr) SafeWriteData<uint8_t>(g_resolvedMinutesAddr, 0);
+            break;
+        case DebugCommand::TIME_12_LUNCH:
+            if (g_resolvedHoursAddr) SafeWriteData<uint8_t>(g_resolvedHoursAddr, 12);
+            if (g_resolvedMinutesAddr) SafeWriteData<uint8_t>(g_resolvedMinutesAddr, 30);
+            break;
+        case DebugCommand::TIME_18_EGRESS:
+            if (g_resolvedHoursAddr) SafeWriteData<uint8_t>(g_resolvedHoursAddr, 18);
+            if (g_resolvedMinutesAddr) SafeWriteData<uint8_t>(g_resolvedMinutesAddr, 0);
+            break;
+        case DebugCommand::TIME_22_NIGHT:
+            if (g_resolvedHoursAddr) SafeWriteData<uint8_t>(g_resolvedHoursAddr, 22);
+            if (g_resolvedMinutesAddr) SafeWriteData<uint8_t>(g_resolvedMinutesAddr, 0);
+            break;
+        case DebugCommand::TIME_PLUS_1H:
+            if (g_resolvedHoursAddr) {
+                uint8_t curH = 0;
+                if (SafeReadMemory(g_resolvedHoursAddr, curH)) {
+                    SafeWriteData<uint8_t>(g_resolvedHoursAddr, static_cast<uint8_t>((curH + 1) % 24));
+                }
+            }
+            break;
+        case DebugCommand::WEATHER_SUNNY:  s_debugWeather = WeatherType::SUNNY; break;
+        case DebugCommand::WEATHER_CLOUDY: s_debugWeather = WeatherType::CLOUDY; break;
+        case DebugCommand::WEATHER_RAINY:  s_debugWeather = WeatherType::RAINY; break;
+        case DebugCommand::WEATHER_FOGGY:  s_debugWeather = WeatherType::FOGGY; break;
+        case DebugCommand::TRIGGER_LOTTERY:
+            ExecuteLotteryTick();
+            break;
+        case DebugCommand::TRIGGER_SURGE: {
+            float sx = 0.0f, sy = 0.0f;
+            if (SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_X, sx) && SafeReadMemory(GTA3Engine::ADDR_CAMERA_POS_Y, sy)) {
+                for (int i = 0; i < 5; ++i) {
+                    m_ghostPool.DespawnAndStore(sx + (i - 2) * 2.0f, sy + 4.0f, ARCHETYPE_CORPORATE_SUIT,
+                                                static_cast<uint8_t>(m_scheduler.GetCurrentPhase()), 1);
+                }
+            }
+            break;
+        }
+        case DebugCommand::SPAWN_3D_BUS:
+            g_need3DBusSpawn = true;
+            g_lastBusInjectMs = 0;
+            break;
+        case DebugCommand::TOGGLE_F9_HUD:
+            TelemetryHUD::Instance().SetVisible(!TelemetryHUD::Instance().IsVisible());
+            break;
+        default: break;
+    }
+    if (DebugMenu::Instance().IsVisible()) {
+        std::ostringstream dbgOss;
+        dbgOss << GetIslandName(m_activeIsland) << " | " << m_currentStreetName
+               << " | " << static_cast<int>(m_scheduler.GetHour()) << ":"
+               << std::setw(2) << std::setfill('0') << static_cast<int>(m_scheduler.GetMinute())
+               << " | WeatherMult=" << std::fixed << std::setprecision(2)
+               << CityEventsManager::GetWeatherDensityMultiplier(s_debugWeather, 0.0f) << "x\n"
+               << "3D=" << m_ghostPool.GetReconstitutedCount() << " | 2D=" << m_ghostPool.GetTracked2DCount()
+               << " | CurbClamps=" << g_curbClampsApplied << " | Bus=" << m_busTransit.GetActive3DBusCount(m_activeIsland);
+        DebugMenu::Instance().SetStatusText(dbgOss.str());
+    }
     SyncLiveGameState();
 
     // Pause scheduler & lottery progression when CGame::Process is paused (menus / minimized)
