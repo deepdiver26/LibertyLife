@@ -698,6 +698,29 @@ void Test_Phase1_BusTransitService() {
                 "Bus beyond 115m cleanly deallocates back to 2D");
 }
 
+void Test_CityEvents_Weather_Surges_Nightlife() {
+    std::cout << "\n=== [TEST 18] Weather-Reactive Crowds, Commuter Surges & Nightlife Clustering ===\n";
+    CityEventsManager events;
+    events.Initialize();
+
+    TEST_ASSERT(std::abs(CityEventsManager::GetWeatherDensityMultiplier(WeatherType::RAINY, 0.8f) - 0.50f) < 0.01f,
+                "Rainy weather halves sidewalk crowd density (0.50x)");
+    TEST_ASSERT(std::abs(CityEventsManager::GetWeatherWalkSpeedMultiplier(WeatherType::RAINY, 0.8f) - 1.30f) < 0.01f,
+                "Rainy weather increases ped walk speed (1.30x)");
+
+    GhostPedestrianPool pool;
+    size_t surgeCount = events.EvaluateCommuterSurge(960.0f, -210.0f, ISLAND_PORTLAND, PHASE_COMMUTE_MORNING, 500.0f, pool);
+    TEST_ASSERT(surgeCount == 5 && events.GetTotalSurgesTriggered() == 1,
+                "Morning rush near Hepburn Heights El-Train triggers 5-ped commuter surge");
+
+    std::string hubName;
+    TEST_ASSERT(events.IsInNightlifeClusterZone(915.0f, -425.0f, ISLAND_PORTLAND, PHASE_EVENING_LEISURE, &hubName) &&
+                hubName == "Red Light Sex Club Seven",
+                "Nightlife cluster zone active outside Red Light Sex Club Seven");
+    TEST_ASSERT(!events.IsInNightlifeClusterZone(915.0f, -425.0f, ISLAND_PORTLAND, PHASE_WORK_MORNING),
+                "Nightlife cluster zone inactive during morning work hours");
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "====================================================================\n";
@@ -723,6 +746,7 @@ int main() {
     Test_CurbSafeRoadBlockAndCrosswalkGates();
     Test_VehiclePersistenceGuard();
     Test_Phase1_BusTransitService();
+    Test_CityEvents_Weather_Surges_Nightlife();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  TEST SUMMARY: " << g_passedTests << " / " << g_totalTests << " tests passed ("

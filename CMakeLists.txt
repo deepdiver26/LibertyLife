@@ -20,6 +20,7 @@ set(CORE_SOURCES
     src/Scheduler.cpp
     src/AABBCorridor.cpp
     src/BusTransit.cpp
+    src/CityEvents.cpp
     src/Config.cpp
     src/OverDrive_Clamping.cpp
     src/OverDrive_Backup.cpp

@@ -136,4 +136,4 @@ LibertyLife synchronizes with GTA III's live clock (`CClock::ms_nGameClockHours`
 * **`LibertyLife_Status.log` (2s) & `LibertyLife_Debug.log` (10 Hz up to 1 GB):** Real timestamp, in-game day/time, schedule phase, latest saved mission (`GTA3sf*.b`), hook counters, footpath stretch breakdowns, and per-ped traces.
 * **`ProcessTelemetry` (`LibertyLife_Process.log` & `LibertyLife_Telemetry_Graph.html`):** Session start/end, uptime, Working/Peak/Private/Virtual RAM, ASCII RAM chart, and SVG polyline graph.
 * **Release Channels (`D:\LibertyLife_Releases\` & `releases/`):** Timestamped Dev (`-alpha`, full telemetry) and Production (`LIBERTYLIFE_NO_TELEMETRY=1`) `.asi` builds.
-* **Automated Verification (`TestHarness.exe`):** 17 test suites (**127 / 127 tests passing**).
+* **Automated Verification (`TestHarness.exe`):** 18 test suites (**132 / 132 tests passing**).
