@@ -670,9 +670,18 @@ bool SpatialDistrictManager::ProjectCurbSafeVelocity(
     const float velTowardRoad = velX * nx + velY * ny;
 
     if (velTowardRoad > 0.0f) {
+        const float origSpeedSq = velX * velX + velY * velY;
         // Project out the roadward normal component so the ped slides cleanly along the curb
         outVelX = velX - velTowardRoad * nx;
         outVelY = velY - velTowardRoad * ny;
+
+        // If ped was walking nearly straight into the curb (< 50% speed left along tangent), maintain smooth sidewalk glide
+        const float projSpeedSq = outVelX * outVelX + outVelY * outVelY;
+        if (origSpeedSq > 0.0001f && projSpeedSq > 0.00001f && projSpeedSq < (origSpeedSq * 0.25f)) {
+            const float scale = (std::sqrt(origSpeedSq) * 0.75f) / std::sqrt(projSpeedSq);
+            outVelX *= scale;
+            outVelY *= scale;
+        }
 
         // If already closer to the road than the sidewalk, apply strong inward curb pull back to sidewalk
         if (distRoadSq < distSidewalkSq && distSidewalkSq > 0.001f) {

@@ -1088,21 +1088,25 @@ namespace {
                     scheduledModel = ArchetypeSpawner::ResolveScheduledModel(ghost, dist, phase, static_cast<uint32_t>(seq));
                 }
 
-                // Only swap model if gender matches pedType (4=male, 5=female) and model is loaded
-                bool modelIsFemale = ArchetypeSpawner::IsFemaleModel(scheduledModel);
+                // Only swap model if gender matches pedType (4=male, 5=female); stream variety models asynchronously
                 bool pedIsFemale = (pedType == 5);
-                if (scheduledModel > 0 && modelIsFemale == pedIsFemale &&
-                    IsModelLoadedInStreaming(static_cast<uint32_t>(scheduledModel))) {
-                    modelIndex = static_cast<uint32_t>(scheduledModel);
-                    g_addPedOverridden++;
+                bool modelIsFemale = ArchetypeSpawner::IsFemaleModel(scheduledModel);
+                if (scheduledModel > 0 && modelIsFemale == pedIsFemale) {
+                    if (IsModelLoadedInStreaming(static_cast<uint32_t>(scheduledModel))) {
+                        modelIndex = static_cast<uint32_t>(scheduledModel);
+                        g_addPedOverridden++;
+                    } else if (g_isVersion11) {
+                        auto reqFn = reinterpret_cast<RequestModelFn>(GTA3Engine::ADDR_REQUEST_MODEL_V11);
+                        reqFn(scheduledModel, 0);
+                    }
                 }
             }
         }
 
         void* pSpawnedPed = g_origAddPed ? g_origAddPed(pedType, modelIndex, coors) : nullptr;
 
-        // 65% Working Class get steered to their scheduled destination hub (or cluster at nightlife hubs at night)
-        if (pSpawnedPed != nullptr && isAmbientCiv && (seq % 100) < 65) {
+        // 35% Working Class get steered toward scheduled destination hubs (65% follow GTA III sidewalk path graph cleanly)
+        if (pSpawnedPed != nullptr && isAmbientCiv && (seq % 100) < 35) {
             if (g_pendingObjectives.size() < 256) {
                 Vec3 dest = ResolveScheduledDestination(island, phase, seq);
                 int objType = GTA3Engine::OBJECTIVE_GOTO_AREA_ON_FOOT;
