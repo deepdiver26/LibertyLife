@@ -657,20 +657,24 @@ uint8_t SpatialDistrictManager::SelectPedArchetype(DistrictID district, Schedule
         return ARCHETYPE_CIVILIAN_MALE;
 
     case DISTRICT_SAINT_MARKS:
-        if (rngSeed % 10 < 6) return ARCHETYPE_MAFIA_MOB;
+        if (rngSeed % 10 == 9) return ARCHETYPE_MAFIA_MOB; // 10% cap so hostile zones stay enterable
         return (rngSeed % 2 == 0) ? ARCHETYPE_CIVILIAN_MALE : ARCHETYPE_CIVILIAN_FEMALE;
 
     case DISTRICT_HEPBURN_HEIGHTS:
         if (phase >= PHASE_EVENING_LEISURE) {
-            return (rngSeed % 2 == 0) ? ARCHETYPE_DIABLO_GANG : ARCHETYPE_NIGHTCLUBBER;
+            return (rngSeed % 10 == 9) ? ARCHETYPE_DIABLO_GANG :
+                   (rngSeed % 2 == 0)  ? ARCHETYPE_NIGHTCLUBBER : ARCHETYPE_CIVILIAN_FEMALE;
         }
-        return (rngSeed % 2 == 0) ? ARCHETYPE_CIVILIAN_FEMALE : ARCHETYPE_DIABLO_GANG;
+        if (rngSeed % 10 == 9) return ARCHETYPE_DIABLO_GANG;
+        return (rngSeed % 2 == 0) ? ARCHETYPE_CIVILIAN_FEMALE : ARCHETYPE_CIVILIAN_MALE;
 
     case DISTRICT_CHINATOWN:
         if (phase == PHASE_LUNCHTIME_DRIFT) {
-            return (rngSeed % 3 == 0) ? ARCHETYPE_DINER_VENDOR : ARCHETYPE_CIVILIAN_MALE;
+            return (rngSeed % 10 == 9) ? ARCHETYPE_TRIAD_GANG :
+                   (rngSeed % 3 == 0)  ? ARCHETYPE_DINER_VENDOR : ARCHETYPE_CIVILIAN_MALE;
         }
-        return (rngSeed % 2 == 0) ? ARCHETYPE_TRIAD_GANG : ARCHETYPE_CIVILIAN_MALE;
+        if (rngSeed % 10 == 9) return ARCHETYPE_TRIAD_GANG;
+        return (rngSeed % 2 == 0) ? ARCHETYPE_CIVILIAN_MALE : ARCHETYPE_CIVILIAN_FEMALE;
 
     case DISTRICT_RED_LIGHT_ZONE:
         if (phase >= PHASE_EVENING_LEISURE || phase == PHASE_NIGHT_QUIET) {
@@ -683,7 +687,7 @@ uint8_t SpatialDistrictManager::SelectPedArchetype(DistrictID district, Schedule
         if (phase == PHASE_LUNCHTIME_DRIFT) {
             return (rngSeed % 2 == 0) ? ARCHETYPE_CORPORATE_SUIT : ARCHETYPE_DINER_VENDOR;
         }
-        return (rngSeed % 10 < 7) ? ARCHETYPE_CORPORATE_SUIT : ARCHETYPE_YAKUZA;
+        return (rngSeed % 10 == 9) ? ARCHETYPE_YAKUZA : ARCHETYPE_CORPORATE_SUIT; // 10% Yakuza, 90% Suits
 
     case DISTRICT_TRENTON:
     case DISTRICT_CALLAHAN_POINT:

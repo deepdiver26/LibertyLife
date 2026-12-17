@@ -60,6 +60,7 @@ namespace GTA3Engine {
     constexpr uintptr_t ADDR_SET_EVASIVE_STEP_V11 = 0x004D3870;
     constexpr uintptr_t ADDR_APPLY_MOVESPEED_V11  = 0x00495BD0;
     constexpr uintptr_t ADDR_MANAGE_POP_REMOVE_RET_V11 = 0x004F4426;
+    constexpr uintptr_t ADDR_ADD_TO_POP_ADD_PED_RET_V11 = 0x004F521C;
     constexpr uintptr_t ADDR_PED_POOL_V10         = 0x008F2C60;
     constexpr uintptr_t ADDR_PED_POOL_V11         = 0x008F2D14;
 

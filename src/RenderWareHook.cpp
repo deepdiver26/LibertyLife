@@ -200,6 +200,7 @@ namespace {
     uint64_t g_addPedCalls = 0;
     uint64_t g_addPedOverridden = 0;
     uint64_t g_addPedObjectivesSet = 0;
+    uint64_t g_gangsConverted = 0;
 
     struct Vec3 { float x, y, z; };
     using SetObjectiveVecFn = void(__thiscall*)(void* pPed, int objective, Vec3 dest);
@@ -1170,6 +1171,22 @@ namespace {
     void* __cdecl Hooked_AddPed(int pedType, uint32_t modelIndex, const float* coors) {
         uint64_t seq = ++g_addPedCalls;
 
+        // Convert 85% of GTA III on-foot AddToPopulation gangster spawns (pedType 7..15) into civilians
+        // so hostile gang districts (Saint Mark's, Chinatown, etc.) stay enterable
+        if (g_isVersion11 &&
+            _ReturnAddress() == reinterpret_cast<void*>(GTA3Engine::ADDR_ADD_TO_POP_ADD_PED_RET_V11) &&
+            pedType >= 7 && pedType <= 15 && (seq % 100) < 85) {
+            bool makeFemale = (seq % 2 == 1);
+            if (makeFemale && IsModelLoadedInStreaming(34u)) {
+                pedType = 5;
+                modelIndex = 34u;
+            } else {
+                pedType = 4;
+                modelIndex = 7u;
+            }
+            g_gangsConverted++;
+        }
+
         bool isAmbientCiv = (pedType == 4 || pedType == 5);
         SchedulePhase phase = PHASE_COMMUTE_MORNING;
         IslandID island = ISLAND_PORTLAND;
@@ -1632,6 +1649,7 @@ void LibertyLifeCore::SyncLiveGameState() {
                            << "CamPos           : (" << camX << ", " << camY << ", " << camZ << ")\n"
                            << "Hooks            : AddPed=" << (g_addPedHooked ? "HOOKED" : "PENDING")
                            << " (Calls=" << g_addPedCalls << ", Overridden=" << g_addPedOverridden
+                           << ", GangsToCiv=" << g_gangsConverted
                            << ", Objectives=" << g_addPedObjectivesSet << ")"
                            << " | RemovePed=" << (g_removePedHooked ? "HOOKED" : "PENDING")
                            << " | GameProcess=" << (g_gameProcessHooked ? "HOOKED" : "PENDING")

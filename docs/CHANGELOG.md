@@ -23,6 +23,7 @@
 - **`BUG-017`:** Added `FootpathDB::PurgeLiveJaywalkLinks` to strip mid-block jaywalk edges directly from live `ThePaths` memory (`0x008F690C`) while preserving all 402 traffic-light crossings; widened `ProjectCurbSafeVelocity` to `18m` (`30m` node search) for 4-lane boulevards and blocked non-crosswalk `SetEvasiveDive`/`SetEvasiveStep` within `20m`.
 - **`BUG-018`:** Removed `Hooked_AddPed` straight-line `18m` fallback, tightened `ResolveSafeDestinationStep` start node search to `20m` (`LINK_SIDEWALK` only), widened `Hooked_ApplyMoveSpeed` curb clamp to `115m`, and added unconditional road-to-sidewalk recovery when `distRoadSq < distSidewalkSq`.
 - **`BUG-019`:** Snapped 2D→3D reconstituted ped spawns to `groundZ + 1.05f` via downward `ProcessLineOfSight` and restricted spawns to the `>= 45m` outer ring so peds never spawn knee-deep or pop into thin air close to the camera.
+- **Gangster Spawn Throttling:** Reduced gang share in `SelectPedArchetype` (`Saint Mark's`, `Chinatown`, `Hepburn Heights`, `Torrington`/`Bedford Point`) to `10%`, and converted `85%` of GTA III `AddToPopulation` (`0x004F521C`) on-foot gang spawns (`pedType 7..15`) into civilians in `Hooked_AddPed` (`GangsToCiv` telemetry) so hostile gang districts stay enterable.
 
 ---
 
